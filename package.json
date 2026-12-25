@@ -15,6 +15,7 @@
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md}\"",
     "check-secrets": "node scripts/check-secrets.mjs",
+    "eval:offline": "node scripts/eval-benchmark.mjs --mode=offline",
     "test": "pnpm -r test",
     "verify": "pnpm typecheck && pnpm lint && pnpm check-secrets && pnpm test"
   },

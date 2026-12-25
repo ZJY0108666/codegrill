@@ -6,7 +6,18 @@
 
 输入目标岗位 JD 与公开 GitHub 仓库链接，静态解析仓库结构、依赖清单与 AST 骨架，针对你代码里的真实实现进行 6 轮流式追问拷打，并输出《面试盲区诊断 + 简历 STAR 改写建议》。
 
-> **当前状态**：`v1.0 MVP Ready`（Phase 0–3 全部完成：静态代码解析引擎 + 6 轮 SSE 拷打 + 代码证据强校验 + STAR 报告导出 + Redis 原子限流熔断 + Docker/Caddy 部署与 CI）。
+> **当前状态**：`v1.0 Complete`（Phase 0–3 + Sprint 1–3 全部完成，已完成真实 GitHub + DeepSeek 端到端实测）。
+
+## 真实端到端基准实测（2026-12-25）
+
+通过 `node scripts/eval-benchmark.mjs --mode=live --repo=expressjs/express` 实测（`LLM_FAST_MODEL=deepseek-flash` / `LLM_STRONG_MODEL=deepseek-v4-pro`）：
+
+| Mode | Repo | Parse+T1 (ms) | T2+Eval (ms) | Files (raw→filtered) | RepoMap Tokens | Hubs Top1 | T1 Evidence OK | Eval | Follow-Up | Total Tokens |
+|---|---|---:|---:|---|---:|---|---|---|---|---:|
+| offline | acme/bench | 4,157 | — | 5→5 | 127 | `src/core/cache.ts` | `true` | — | `true` | 0 |
+| live (`deepseek-flash` + `deepseek-v4-pro`) | `expressjs/express` | 41,144 | 14,762 | 216→144 | 808 | `lib/utils.js` | `true` | `1/5` | `true` | 7,138 |
+
+> 实测亮点：Import Graph 准确锁定 Express 架构枢纽 `lib/utils.js`，首轮证据定位 `lib/application.js::tryRender [L625-L631]` 校验通过；面对敷衍回答时，自适应评估器给出 `1/5` 并触发连环深挖追问，直接指出回答与真实源码实现的偏差。
 
 ## 核心特性
 

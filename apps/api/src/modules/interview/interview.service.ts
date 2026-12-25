@@ -13,6 +13,7 @@ import {
   type InterviewQuestion,
   type InterviewSessionState,
   type InterviewTurnRecord,
+  type SharedReportPayload,
   type SseInterviewEvent,
   type TurnEvaluation,
 } from '@codegrill/shared';
@@ -149,6 +150,38 @@ export class InterviewService {
       );
     }
     return session;
+  }
+
+  async getSharedReport(id: string): Promise<SharedReportPayload> {
+    const session = await this.getSession(id);
+    if (session.status !== 'COMPLETED' || !session.report || !session.reportMarkdown) {
+      throw new RepoAnalyzerError(
+        ErrorCode.INTERNAL_ERROR,
+        '该模拟面试尚未完成，暂不支持公开分享。',
+        409,
+      );
+    }
+    return {
+      id: session.id,
+      owner: session.owner,
+      repo: session.repo,
+      commitSha: session.commitSha,
+      targetRole: session.targetRole,
+      strictness: session.strictness,
+      maxTurns: session.maxTurns,
+      llmMode: session.llmMode,
+      report: session.report,
+      reportMarkdown: session.reportMarkdown,
+      turns: session.turns.map((turn) => ({
+        turnIndex: turn.turnIndex,
+        question: turn.question,
+        intent: turn.intent,
+        evidence: turn.evidence,
+        isFollowUp: turn.isFollowUp,
+        ...(turn.evaluation ? { evaluation: turn.evaluation } : {}),
+      })),
+      createdAt: session.createdAt,
+    };
   }
 
   async submitAnswer(id: string, rawBody: unknown): Promise<InterviewSessionState> {

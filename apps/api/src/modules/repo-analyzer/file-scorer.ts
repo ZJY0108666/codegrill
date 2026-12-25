@@ -105,14 +105,17 @@ const ROLE_HINTS: Record<TargetRole, string[]> = {
 };
 
 function isTestOrExampleFile(lowerPath: string): boolean {
+  const padded = `/${lowerPath}`;
   return (
-    lowerPath.includes('/__tests__/') ||
-    lowerPath.includes('/tests/') ||
-    lowerPath.includes('/test/') ||
-    lowerPath.includes('/examples/') ||
-    lowerPath.includes('/example/') ||
-    lowerPath.includes('/docs/') ||
-    lowerPath.includes('/fixtures/') ||
+    padded.includes('/__tests__/') ||
+    padded.includes('/tests/') ||
+    padded.includes('/test/') ||
+    padded.includes('/examples/') ||
+    padded.includes('/example/') ||
+    padded.includes('/docs/') ||
+    padded.includes('/fixtures/') ||
+    padded.includes('/benchmarks/') ||
+    padded.includes('/benchmark/') ||
     lowerPath.endsWith('.test.ts') ||
     lowerPath.endsWith('.test.tsx') ||
     lowerPath.endsWith('.test.js') ||
@@ -120,7 +123,7 @@ function isTestOrExampleFile(lowerPath: string): boolean {
     lowerPath.endsWith('.spec.js') ||
     lowerPath.endsWith('_test.go') ||
     lowerPath.endsWith('_test.py') ||
-    lowerPath.includes('/test_')
+    padded.includes('/test_')
   );
 }
 
@@ -205,9 +208,9 @@ export function scoreAndSelectFiles(
       score -= 1;
     }
 
-    // 5. Test / example penalty
+    // 5. Test / example penalty (strong enough to beat keyword hits in example paths)
     if (isTestOrExampleFile(lowerPath)) {
-      score -= 8;
+      score -= 20;
       reasons.push('penalty:test-or-example');
     }
 

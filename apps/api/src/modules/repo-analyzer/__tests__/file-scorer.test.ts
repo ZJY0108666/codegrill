@@ -20,6 +20,7 @@ describe('file-scorer', () => {
         { path: 'src/index.ts', sizeBytes: 120, language: 'typescript' },
         { path: 'src/cache/redis.adapter.ts', sizeBytes: 6_100, language: 'typescript' },
         { path: 'examples/demo.ts', sizeBytes: 3_000, language: 'typescript' },
+        { path: 'examples/auth/router.ts', sizeBytes: 5_000, language: 'typescript' },
       ],
       '负责后端鉴权与缓存架构，熟悉 Redis、Token 校验。',
       'backend',
@@ -31,5 +32,18 @@ describe('file-scorer', () => {
       'src/cache/redis.adapter.ts',
     ]);
     expect(selected[0]?.scoreReasons.some((r) => r.startsWith('kw:'))).toBe(true);
+  });
+
+  it('penalizes top-level examples and tests directories cleanly', () => {
+    const selected = scoreAndSelectFiles(
+      [
+        { path: 'examples/route-middleware/index.js', sizeBytes: 4_000, language: 'javascript' },
+        { path: 'lib/application.js', sizeBytes: 4_000, language: 'javascript' },
+      ],
+      '负责后端路由与中间件架构设计。',
+      'backend',
+      1,
+    );
+    expect(selected[0]?.path).toBe('lib/application.js');
   });
 });

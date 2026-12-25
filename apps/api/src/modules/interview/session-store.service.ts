@@ -47,7 +47,7 @@ export class SessionStoreService implements OnModuleDestroy {
     const env = validateEnv(process.env);
     if (env.DATABASE_URL && env.NODE_ENV !== 'test') {
       this.prisma = new PrismaClient({
-        log: ['error'],
+        log: [],
       });
     } else {
       this.prismaAvailable = false;

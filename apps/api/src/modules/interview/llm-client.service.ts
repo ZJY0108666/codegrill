@@ -27,7 +27,8 @@ interface OpenAiChatResponse {
   };
 }
 
-const REQUEST_TIMEOUT_MS = 45_000;
+const FAST_TIMEOUT_MS = 30_000;
+const STRONG_TIMEOUT_MS = 90_000;
 
 const TECH_SIGNAL_WORDS = [
   '缓存',
@@ -114,8 +115,9 @@ export class LlmClientService {
     }
 
     const model = tier === 'strong' ? this.strongModel : this.fastModel;
+    const timeoutMs = tier === 'strong' ? STRONG_TIMEOUT_MS : FAST_TIMEOUT_MS;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const response = await fetch(`${this.baseUrl}/chat/completions`, {
@@ -244,6 +246,13 @@ export class LlmClientService {
 
     return {
       overallScore: baseScore,
+      dimensions: {
+        codeDepth: Math.min(95, baseScore + 4),
+        edgeAndFault: Math.max(45, baseScore - 6),
+        concurrencyPerf: Math.max(45, baseScore - 3),
+        architecture: Math.min(95, baseScore + 2),
+        jdAlignment: Math.min(95, baseScore + 3),
+      },
       summary: `已完成 ${session.owner}/${session.repo} 的 ${session.maxTurns} 轮自适应模拟面试（严格度：${session.strictness}，当前为离线 Mock 模式，填入 LLM_API_KEY 后可切换真实大模型深度评审）。`,
       strengths: [
         `核心项目结构清晰，已完成 ${session.repoAnalysis.indexedFiles.length} 个重点模块的符号索引。`,
@@ -281,6 +290,24 @@ export class LlmClientService {
           action: `分析 \`${secondEv.symbolName}\` 调用链路，引入缓存复用、限流保护或并发控制策略并输出前后对比基线。`,
           result: '有效降低冗余开销并保障高负载下的服务稳定性（建议填入实际 QPS / 延迟 / 命中率数据）。',
           markdown: `- **${session.repo} 关键路径性能优化**：定位 \`${secondEv.filePath}\`（\`${secondEv.symbolName}\`）的冗余开销瓶颈，设计缓存复用与限流保护策略，显著改善请求延迟与稳定性。`,
+        },
+      ],
+      englishStarRewrites: [
+        {
+          title: `Hardened Core Module Reliability in ${session.repo}`,
+          situation: `Core modules such as \`${firstEv.filePath}\` lacked strict boundary validation and deterministic fallback handling.`,
+          task: 'Strengthen runtime resilience without breaking public API contracts.',
+          action: `Refactored input validation and error boundaries around \`${firstEv.symbolName}\` and added offline unit tests.`,
+          result: 'Reduced regression risk on critical paths and improved maintainability (add real metrics before submitting).',
+          markdown: `- **${session.repo} Reliability Hardening**: Refactored validation and error boundaries around \`${firstEv.symbolName}\` in \`${firstEv.filePath}\`, adding offline unit tests to lower regression risk.`,
+        },
+        {
+          title: `Optimized Critical-Path Throughput in ${session.repo}`,
+          situation: `Growing traffic placed redundant load on \`${secondEv.filePath}\` for ${session.targetRole} workloads.`,
+          task: 'Identify bottlenecks and add low-cost caching and guardrails.',
+          action: `Profiled \`${secondEv.symbolName}\` and introduced reusable caching plus strict rate-limiting controls.`,
+          result: 'Cut redundant upstream calls and stabilized tail latency under load (fill in actual P95/QPS data).',
+          markdown: `- **${session.repo} Performance Optimization**: Profiled \`${secondEv.symbolName}\` in \`${secondEv.filePath}\` and added caching and rate-limiting guardrails to cut redundant upstream overhead.`,
         },
       ],
     };

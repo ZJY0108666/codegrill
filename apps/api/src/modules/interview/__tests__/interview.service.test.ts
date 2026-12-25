@@ -188,4 +188,30 @@ describe('InterviewService', () => {
     session = await service.submitAnswerWithProgress(session.id, { answer: '应该没啥问题吧' });
     expect(session.turns[2]?.isFollowUp).toBe(false);
   });
+
+  it('sanitizes read-only shared report payload and blocks incomplete sessions', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    let session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '这是包含敏感内部信息的 JD 文本，不应出现在公开分享页中。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    await expect(service.getSharedReport(session.id)).rejects.toMatchObject({ httpStatus: 409 });
+
+    for (let i = 0; i < 4; i += 1) {
+      session = await service.submitAnswer(session.id, {
+        answer: '通过缓存和并发去重保障稳定性与边界容错能力。',
+      });
+    }
+
+    const shared = await service.getSharedReport(session.id);
+    expect(shared.report.dimensions).toBeDefined();
+    expect(shared.report.englishStarRewrites?.length).toBeGreaterThanOrEqual(2);
+    expect('jdText' in shared).toBe(false);
+  });
 });

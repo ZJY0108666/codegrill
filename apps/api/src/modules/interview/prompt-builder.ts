@@ -139,7 +139,7 @@ export function buildReportMessages(
     `你是一位资深${session.targetRole}面试评审专家。请基于本次 ${session.maxTurns} 轮真实代码追问与候选人回答，生成客观、严苛且可落地的中文诊断报告与简历 STAR 改写建议。`,
     SYSTEM_SECURITY_CLAUSE,
     '输出 JSON Schema：',
-    '{"overallScore": 0-100整数, "summary": string, "strengths": string[](1-5条), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6条), "starRewrites": [{"title": string, "situation": string, "task": string, "action": string, "result": string, "markdown": string}](2-3条)}',
+    '{"overallScore": 0-100整数, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "summary": string, "strengths": string[](1-5条), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6条), "starRewrites": [{"title": string, "situation": string, "task": string, "action": string, "result": string, "markdown": string}](2-3条), "englishStarRewrites": [同 STAR 结构，英文表达，2条]}',
   ].join('\n\n');
 
   const transcript = session.turns
@@ -186,6 +186,20 @@ export function formatReportMarkdown(
     '',
     report.summary,
     '',
+    ...(report.dimensions
+      ? [
+          '## 五维能力评估',
+          '',
+          '| 维度 | 分数 |',
+          '|---|---:|',
+          `| 代码理解深度 | ${report.dimensions.codeDepth} |`,
+          `| 边界与容错 | ${report.dimensions.edgeAndFault} |`,
+          `| 并发与性能 | ${report.dimensions.concurrencyPerf} |`,
+          `| 架构权衡表达 | ${report.dimensions.architecture} |`,
+          `| JD 匹配度 | ${report.dimensions.jdAlignment} |`,
+          '',
+        ]
+      : []),
     '## 二、 亮点与优势',
     '',
     ...report.strengths.map((item) => `- ${item}`),
@@ -219,6 +233,13 @@ export function formatReportMarkdown(
       star.markdown,
       '',
     );
+  }
+
+  if (report.englishStarRewrites && report.englishStarRewrites.length > 0) {
+    lines.push('## 五、 英文简历 STAR 改写建议', '');
+    for (const star of report.englishStarRewrites) {
+      lines.push(`### ${star.title}`, star.markdown, '');
+    }
   }
 
   return lines.join('\n').trim() + '\n';

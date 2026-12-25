@@ -30,6 +30,7 @@ export default tseslint.config(
         navigator: 'readonly',
         HTMLInputElement: 'readonly',
         HTMLTextAreaElement: 'readonly',
+        TextDecoder: 'readonly',
       },
     },
     rules: {

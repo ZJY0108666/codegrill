@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -32,6 +33,48 @@ const SECRET_PATTERNS = [
 
 const findings = [];
 
+function isEnvFile(fileName) {
+  return fileName === '.env' || (fileName.startsWith('.env.') && fileName !== '.env.example');
+}
+
+function getTrackedOrStagedFiles() {
+  const result = new Set();
+  try {
+    const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' });
+    for (const line of tracked.split(/\r?\n/)) {
+      if (line.trim()) result.add(line.trim());
+    }
+    const staged = execFileSync('git', ['diff', '--cached', '--name-only'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
+    for (const line of staged.split(/\r?\n/)) {
+      if (line.trim()) result.add(line.trim());
+    }
+  } catch {
+    // Not a git repo yet; fall back to filesystem scan
+  }
+  return result;
+}
+
+const trackedOrStaged = getTrackedOrStagedFiles();
+
+for (const file of trackedOrStaged) {
+  const baseName = path.basename(file);
+  if (isEnvFile(baseName)) {
+    findings.push(`${file}: forbidden .env file is tracked or staged in Git`);
+  }
+}
+
+function isGitIgnored(relPath) {
+  try {
+    execFileSync('git', ['check-ignore', '-q', relPath], { cwd: ROOT, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function walk(dir) {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const entry of entries) {
@@ -46,13 +89,12 @@ function walk(dir) {
 
     if (IGNORED_FILES.has(entry.name)) continue;
 
-    // Flag any real .env files if present with non-example names
-    if (
-      (entry.name === '.env' ||
-        (entry.name.startsWith('.env.') && entry.name !== '.env.example')) &&
-      fs.statSync(fullPath).size > 0
-    ) {
-      findings.push(`${relPath}: forbidden non-example env file present in workspace`);
+    if (isEnvFile(entry.name)) {
+      // Allow local .env only when strictly ignored by Git and neither tracked nor staged
+      if (isGitIgnored(relPath)) continue;
+      if (fs.statSync(fullPath).size > 0) {
+        findings.push(`${relPath}: unignored non-example env file present in workspace`);
+      }
       continue;
     }
 

@@ -2,17 +2,21 @@
 
 import { useState } from 'react';
 import {
-  CreateInterviewRequestSchema,
+  AnalyzeRepoRequestSchema,
   REPO_LIMITS,
+  type ApiErrorPayload,
+  type RepoAnalysisResult,
   type TargetRole,
-  parsePublicGitHubUrl,
 } from '@codegrill/shared';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Code2,
   FileCode2,
   GitBranch,
+  Loader2,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
@@ -47,57 +51,85 @@ const PIPELINE_STEPS = [
   {
     step: '02',
     title: '四级漏斗与 AST 骨架',
-    desc: '过滤噪音文件 → 清单与 JD 打分选 Top 10–15 文件 → 提取 Repo Map（≤ 4k tokens）。',
+    desc: '过滤噪音文件 → 清单与 JD 打分选 Top 12 文件 → 提取 Repo Map（≤ 4k tokens）。',
   },
   {
     step: '03',
     title: '6 轮代码证据追问',
-    desc: 'SSE 流式输出，每道追问绑定真实 filePath / symbolName / 行号并通过存在性校验。',
+    desc: 'SSE 流式输出，每道追问绑定真实 filePath / symbolName / 行号并通过存在性校验（Phase 2）。',
   },
   {
     step: '04',
     title: '盲区诊断与 STAR 改写',
-    desc: '生成按代码证据归因的盲区报告及 2~3 条可直接粘贴的简历 STAR 改写，支持 MD 导出。',
+    desc: '生成按代码证据归因的盲区报告及 2~3 条可直接粘贴的简历 STAR 改写（Phase 2）。',
   },
 ];
+
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
 export default function HomePage() {
   const [repoUrl, setRepoUrl] = useState('');
   const [targetRole, setTargetRole] = useState<TargetRole>('fullstack');
   const [jdText, setJdText] = useState('');
-  const [validationState, setValidationState] = useState<{
-    status: 'idle' | 'ok' | 'error';
-    message: string;
-    normalizedUrl?: string;
-  }>({ status: 'idle', message: '' });
+  const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [result, setResult] = useState<RepoAnalysisResult | null>(null);
+  const [showRepoMap, setShowRepoMap] = useState(false);
 
-  const handleValidate = (event: React.FormEvent) => {
+  const handleAnalyze = async (event: React.FormEvent) => {
     event.preventDefault();
-    const parsed = CreateInterviewRequestSchema.safeParse({
+    const parsed = AnalyzeRepoRequestSchema.safeParse({
       repoUrl,
       targetRole,
       jdText,
     });
 
     if (!parsed.success) {
-      const firstIssue = parsed.error.issues[0]?.message ?? '输入校验未通过，请检查填写内容。';
-      setValidationState({ status: 'error', message: firstIssue });
+      setStatus('error');
+      setResult(null);
+      setErrorMessage(parsed.error.issues[0]?.message ?? '输入校验未通过，请检查填写内容。');
       return;
     }
 
-    const repo = parsePublicGitHubUrl(parsed.data.repoUrl);
-    setValidationState({
-      status: 'ok',
-      normalizedUrl: repo.normalizedUrl,
-      message: `校验通过：${repo.owner}/${repo.repo}（${targetRole}）。Phase 1–2 将在此接入异步 AST 解析与 6 轮 SSE 拷打。`,
-    });
+    setStatus('loading');
+    setErrorMessage('');
+    setResult(null);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/repos/analyze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(parsed.data),
+      });
+
+      if (!response.ok) {
+        const errBody = (await response.json().catch(() => null)) as ApiErrorPayload | null;
+        setStatus('error');
+        setErrorMessage(
+          errBody?.message || `解析请求失败（HTTP ${response.status}），请确认后端服务状态。`,
+        );
+        return;
+      }
+
+      const data = (await response.json()) as RepoAnalysisResult;
+      setResult(data);
+      setStatus('success');
+      setShowRepoMap(false);
+    } catch {
+      setStatus('error');
+      setErrorMessage(
+        `无法连接到本地解析 API（${API_BASE_URL}）。请先运行 pnpm dev:api 启动后端服务后重试。`,
+      );
+    }
   };
 
   const applySample = (sample: (typeof SAMPLE_REPOS)[number]) => {
     setRepoUrl(sample.url);
     setTargetRole(sample.role);
     setJdText(sample.jd);
-    setValidationState({ status: 'idle', message: '' });
+    setStatus('idle');
+    setErrorMessage('');
+    setResult(null);
   };
 
   return (
@@ -106,7 +138,7 @@ export default function HomePage() {
         <div>
           <div className="mb-3 inline-flex items-center gap-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-xs text-emerald-300">
             <Terminal className="h-3.5 w-3.5" />
-            Phase 0 Preview · 解析与追问引擎将在 Phase 1–2 接入
+            Phase 1 Ready · 静态代码解析引擎已接入（追问引擎将在 Phase 2 接入）
           </div>
           <h1 className="text-3xl font-semibold tracking-tight text-slate-50 md:text-4xl">
             CodeGrill
@@ -124,15 +156,15 @@ export default function HomePage() {
 
       <section className="grid gap-8 lg:grid-cols-12">
         <form
-          onSubmit={handleValidate}
+          onSubmit={handleAnalyze}
           className="rounded-lg border border-slate-800 bg-[#11161f] p-6 lg:col-span-7"
         >
           <div className="mb-5 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-base font-medium text-slate-100">
               <GitBranch className="h-4 w-4 text-slate-400" />
-              创建模拟面试（本地实时校验预览）
+              运行仓库静态解析（Phase 1）
             </h2>
-            <span className="font-mono text-xs text-slate-500">@codegrill/shared</span>
+            <span className="font-mono text-xs text-slate-500">POST /api/repos/analyze</span>
           </div>
 
           <div className="mb-4 flex flex-wrap gap-2">
@@ -194,34 +226,44 @@ export default function HomePage() {
 
           <button
             type="submit"
-            className="inline-flex w-full items-center justify-center gap-2 rounded bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-500"
+            disabled={status === 'loading'}
+            className="inline-flex w-full items-center justify-center gap-2 rounded bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <Code2 className="h-4 w-4" />
-            运行契约校验（Phase 0 Preview）
+            {status === 'loading' ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                正在拉取 Git Trees 并提取 AST 骨架...
+              </>
+            ) : (
+              <>
+                <Code2 className="h-4 w-4" />
+                分析仓库与核心代码符号
+              </>
+            )}
           </button>
 
-          {validationState.status !== 'idle' && (
+          {status === 'error' && (
+            <div
+              role="alert"
+              className="mt-4 flex items-start gap-2.5 rounded border border-rose-500/40 bg-rose-500/10 px-3.5 py-3 text-xs leading-relaxed text-rose-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <p>{errorMessage}</p>
+            </div>
+          )}
+
+          {status === 'success' && result && (
             <div
               role="status"
-              className={`mt-4 flex items-start gap-2.5 rounded border px-3.5 py-3 text-xs leading-relaxed ${
-                validationState.status === 'ok'
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-                  : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
-              }`}
+              className="mt-4 flex items-center gap-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
             >
-              {validationState.status === 'ok' ? (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-              ) : (
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-              )}
-              <div>
-                <p>{validationState.message}</p>
-                {validationState.normalizedUrl && (
-                  <p className="mt-1 font-mono text-[11px] text-emerald-300/90">
-                    normalized: {validationState.normalizedUrl}
-                  </p>
-                )}
-              </div>
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span>
+                解析完成：{result.owner}/{result.repo}@{result.commitSha.slice(0, 7)} · 精选{' '}
+                {result.indexedFiles.length} 个核心文件 · Repo Map {result.estimatedRepoMapTokens}{' '}
+                / {REPO_LIMITS.maxRepoMapTokens} tokens
+                {result.cached ? '（命中缓存）' : ''}
+              </span>
             </div>
           )}
         </form>
@@ -230,7 +272,7 @@ export default function HomePage() {
           <div className="rounded-lg border border-slate-800 bg-[#11161f] p-6">
             <h2 className="mb-4 flex items-center gap-2 text-base font-medium text-slate-100">
               <FileCode2 className="h-4 w-4 text-slate-400" />
-              四阶段核心管线预览
+              四阶段核心管线
             </h2>
             <ol className="space-y-4">
               {PIPELINE_STEPS.map((item) => (
@@ -255,6 +297,103 @@ export default function HomePage() {
           </div>
         </aside>
       </section>
+
+      {result && (
+        <section className="mt-8 rounded-lg border border-slate-800 bg-[#11161f] p-6">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <div>
+              <h2 className="font-mono text-base font-semibold text-slate-100">
+                {result.owner}/{result.repo}
+                <span className="ml-2 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs font-normal text-slate-300">
+                  {result.defaultBranch}@{result.commitSha.slice(0, 7)}
+                </span>
+                {result.cached && (
+                  <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-normal text-emerald-300">
+                    cached
+                  </span>
+                )}
+              </h2>
+              <p className="mt-1 font-mono text-xs text-slate-400">
+                总文件 {result.totalFiles} → 过滤后 {result.filteredFiles} · 体积{' '}
+                {(result.sizeKb / 1024).toFixed(1)} MB · Repo Map {result.estimatedRepoMapTokens}{' '}
+                / {REPO_LIMITS.maxRepoMapTokens} tokens
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {Object.entries(result.languageSummary)
+                .sort((a, b) => b[1] - a[1])
+                .map(([lang, count]) => (
+                  <span
+                    key={lang}
+                    className="rounded border border-slate-700 bg-[#0b0e14] px-2 py-0.5 font-mono text-xs text-slate-300"
+                  >
+                    {lang}: {count}
+                  </span>
+                ))}
+            </div>
+          </div>
+
+          <h3 className="mb-3 text-sm font-medium text-slate-200">
+            Top 核心文件与 AST 符号证据（{result.indexedFiles.length}）
+          </h3>
+          <div className="grid gap-3 md:grid-cols-2">
+            {result.indexedFiles.map((file) => (
+              <div
+                key={file.path}
+                className="rounded border border-slate-800 bg-[#0b0e14] p-4 font-mono text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="break-all font-medium text-emerald-300">{file.path}</span>
+                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
+                    score {file.score}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {file.language} · {file.lineCount} lines · {file.scoreReasons.join(' · ')}
+                </p>
+                {file.symbols.length > 0 ? (
+                  <ul className="mt-2.5 space-y-1 border-t border-slate-800/80 pt-2 text-[11px] text-slate-300">
+                    {file.symbols.slice(0, 6).map((sym) => (
+                      <li key={`${sym.kind}-${sym.name}-${sym.startLine}`} className="truncate">
+                        <span className="text-slate-500">
+                          [L{sym.startLine}-L{sym.endLine}]
+                        </span>{' '}
+                        <span className="text-sky-300">{sym.kind}</span> {sym.name}
+                      </li>
+                    ))}
+                    {file.symbols.length > 6 && (
+                      <li className="text-slate-500">+ 其余 {file.symbols.length - 6} 个符号</li>
+                    )}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-[11px] text-slate-500">未提取到顶层符号</p>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-5">
+            <button
+              type="button"
+              onClick={() => setShowRepoMap((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300 hover:text-emerald-300"
+            >
+              {showRepoMap ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
+              )}
+              {showRepoMap ? '收起' : '展开'} Repo Map 原文预览
+            </button>
+            {showRepoMap && (
+              <pre className="mt-3 max-h-96 overflow-auto rounded border border-slate-800 bg-[#0b0e14] p-4 font-mono text-xs leading-relaxed text-slate-300">
+                {result.repoMap}
+              </pre>
+            )}
+          </div>
+        </section>
+      )}
     </main>
   );
 }

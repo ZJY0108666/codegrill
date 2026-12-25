@@ -1,0 +1,155 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { RepoAnalysisResult } from '@codegrill/shared';
+import type { RepoAnalyzerService } from '../../repo-analyzer/repo-analyzer.service';
+import { InterviewService } from '../interview.service';
+import { LlmClientService } from '../llm-client.service';
+import { SessionStoreService } from '../session-store.service';
+
+const MOCK_ANALYSIS: RepoAnalysisResult = {
+  owner: 'vercel',
+  repo: 'swr',
+  normalizedUrl: 'https://github.com/vercel/swr',
+  defaultBranch: 'main',
+  commitSha: 'abcdef1234567890',
+  totalFiles: 50,
+  filteredFiles: 20,
+  sizeKb: 2_048,
+  languageSummary: { typescript: 20 },
+  manifests: [{ path: 'package.json', summary: 'name=swr' }],
+  readmeExcerpt: 'React Hooks for Data Fetching',
+  indexedFiles: [
+    {
+      path: 'src/cache.ts',
+      language: 'typescript',
+      sizeBytes: 3_200,
+      lineCount: 90,
+      score: 18,
+      scoreReasons: ['role:cache'],
+      symbols: [
+        {
+          name: 'getCache',
+          kind: 'function',
+          signature: 'export function getCache(key: string)',
+          startLine: 10,
+          endLine: 45,
+          exported: true,
+        },
+        {
+          name: 'setCache',
+          kind: 'function',
+          signature: 'export function setCache(key: string, val: unknown)',
+          startLine: 50,
+          endLine: 85,
+          exported: true,
+        },
+      ],
+      previewSnippet: 'export function getCache(key: string) {\n  return key;\n}',
+    },
+  ],
+  repoMap: '# Repo Map: vercel/swr@abcdef1',
+  estimatedRepoMapTokens: 120,
+  cached: false,
+  analyzedAt: new Date().toISOString(),
+};
+
+function createAnalyzerMock(): RepoAnalyzerService {
+  return {
+    analyze: vi.fn().mockResolvedValue(MOCK_ANALYSIS),
+  } as unknown as RepoAnalyzerService;
+}
+
+describe('InterviewService', () => {
+  it('completes a full 6-turn mock interview lifecycle and generates report', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const store = new SessionStoreService();
+    const service = new InterviewService(analyzer, llm, store);
+
+    let session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+    });
+
+    expect(session.status).toBe('INTERVIEWING');
+    expect(session.currentTurn).toBe(1);
+    expect(session.llmMode).toBe('mock');
+    expect(session.turns[0]?.evidence.filePath).toBe('src/cache.ts');
+
+    for (let i = 1; i <= 6; i += 1) {
+      session = await service.submitAnswer(session.id, {
+        answer: `第 ${i} 轮回答：我通过 Map 缓存、请求去重和显式错误边界来保证稳定性。`,
+      });
+    }
+
+    expect(session.status).toBe('COMPLETED');
+    expect(session.turns).toHaveLength(6);
+    expect(session.report?.overallScore).toBeGreaterThanOrEqual(50);
+    expect(session.report?.starRewrites.length).toBeGreaterThanOrEqual(2);
+    expect(session.reportMarkdown).toContain('# CodeGrill 面试诊断报告 — vercel/swr');
+  });
+
+  it('retries once when live LLM hallucinates a non-existent file and succeeds on verified retry', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    const genSpy = vi
+      .spyOn(llm, 'generateJson')
+      .mockResolvedValueOnce({
+        rawJson: JSON.stringify({
+          turnIndex: 1,
+          question: '你在 src/fake.ts 里的 magicFn 是如何处理并发的？',
+          intent: '并发考察',
+          evidence: { filePath: 'src/fake.ts', symbolName: 'magicFn', startLine: 1, endLine: 20 },
+        }),
+        tokensUsed: 150,
+      })
+      .mockResolvedValueOnce({
+        rawJson: JSON.stringify({
+          turnIndex: 1,
+          question: '你在 src/cache.ts 的 getCache 函数里如何防止缓存击穿和并发竞态？',
+          intent: '并发考察',
+          evidence: { filePath: 'src/cache.ts', symbolName: 'getCache', startLine: 10, endLine: 45 },
+        }),
+        tokensUsed: 180,
+      });
+
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+    });
+
+    expect(genSpy).toHaveBeenCalledTimes(2);
+    expect(session.tokenUsed).toBe(330);
+    expect(session.turns[0]?.evidence.filePath).toBe('src/cache.ts');
+    expect(session.turns[0]?.evidence.symbolName).toBe('getCache');
+  });
+
+  it('falls back to verified indexed evidence when live LLM hallucinates twice', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    const genSpy = vi.spyOn(llm, 'generateJson').mockResolvedValue({
+      rawJson: JSON.stringify({
+        turnIndex: 1,
+        question: '请解释 src/ghost.ts 里的 ghostFn。',
+        intent: '不存在的文件',
+        evidence: { filePath: 'src/ghost.ts', symbolName: 'ghostFn', startLine: 1, endLine: 10 },
+      }),
+      tokensUsed: 100,
+    });
+
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+    });
+
+    expect(genSpy).toHaveBeenCalledTimes(2);
+    expect(session.turns[0]?.evidence.filePath).toBe('src/cache.ts');
+    expect(session.turns[0]?.evidence.symbolName).not.toBe('ghostFn');
+  });
+});

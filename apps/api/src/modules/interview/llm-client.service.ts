@@ -1,0 +1,206 @@
+import { Injectable } from '@nestjs/common';
+import type {
+  DiagnosticReport,
+  InterviewQuestion,
+  InterviewSessionState,
+  LlmMode,
+} from '@codegrill/shared';
+import { validateEnv } from '../../config/env';
+import { pickFallbackEvidence } from './evidence-verifier';
+import type { ChatMessage } from './prompt-builder';
+
+export interface LlmJsonResult {
+  rawJson: string;
+  tokensUsed: number;
+}
+
+interface OpenAiChatResponse {
+  choices?: Array<{
+    message?: {
+      content?: string | null;
+    };
+  }>;
+  usage?: {
+    total_tokens?: number;
+  };
+}
+
+const REQUEST_TIMEOUT_MS = 45_000;
+
+const MOCK_QUESTION_ANGLES: Array<{
+  intent: string;
+  template: (file: string, sym: string, lineRange: string) => string;
+}> = [
+  {
+    intent: '考察核心模块职责边界与设计取舍',
+    template: (file, sym, lineRange) =>
+      `我看你把核心逻辑放在 \`${file}\` 的 \`${sym}\`（${lineRange}）里。当初为什么这样划分模块边界？如果未来需求扩展，这段实现最先会出现什么耦合问题？`,
+  },
+  {
+    intent: '考察异常路径与失败降级处理',
+    template: (file, sym, lineRange) =>
+      `在 \`${file}\` 的 \`${sym}\`（${lineRange}）执行过程中，如果外部依赖超时、返回空值或格式异常，当前代码会怎么表现？你有没有做显式兜底或错误分类？`,
+  },
+  {
+    intent: '考察并发竞态与状态一致性',
+    template: (file, sym, lineRange) =>
+      `假设有 50 个并发请求同时打到 \`${file}\` 的 \`${sym}\`（${lineRange}），这里是否存在竞态条件、重复计算或状态互相覆盖的风险？你会怎么加保护？`,
+  },
+  {
+    intent: '考察性能瓶颈与复杂度分析',
+    template: (file, sym, lineRange) =>
+      `请评估 \`${file}\` 中 \`${sym}\`（${lineRange}）在数据量放大 100 倍时的时间/空间复杂度。你最先会从缓存、批处理还是数据结构哪一步开始优化？`,
+  },
+  {
+    intent: '考察输入校验与安全边界意识',
+    template: (file, sym, lineRange) =>
+      `如果恶意用户向 \`${file}\` 的 \`${sym}\`（${lineRange}）传入超长字符串、特殊路径或伪造字段，这段代码有哪些地方容易被绕过？怎么补齐边界校验？`,
+  },
+  {
+    intent: '考察可测试性与工程演进能力',
+    template: (file, sym, lineRange) =>
+      `最后一轮：如果让你不改外部行为，给 \`${file}\` 的 \`${sym}\`（${lineRange}）写一套离线单元测试并做重构，你会先抽离哪个依赖？为什么？`,
+  },
+];
+
+@Injectable()
+export class LlmClientService {
+  private readonly baseUrl: string;
+  private readonly apiKey: string | undefined;
+  private readonly fastModel: string;
+  private readonly strongModel: string;
+
+  constructor() {
+    const env = validateEnv(process.env);
+    this.baseUrl = env.LLM_BASE_URL.replace(/\/$/, '');
+    this.apiKey = env.LLM_API_KEY?.trim() || undefined;
+    this.fastModel = env.LLM_FAST_MODEL;
+    this.strongModel = env.LLM_STRONG_MODEL;
+  }
+
+  getMode(): LlmMode {
+    return this.apiKey ? 'live' : 'mock';
+  }
+
+  async generateJson(messages: ChatMessage[], tier: 'fast' | 'strong'): Promise<LlmJsonResult> {
+    if (!this.apiKey) {
+      throw new Error('LLM_API_KEY is not configured');
+    }
+
+    const model = tier === 'strong' ? this.strongModel : this.fastModel;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: 0.4,
+          response_format: { type: 'json_object' },
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        throw new Error(`LLM HTTP ${response.status}: ${text.slice(0, 200)}`);
+      }
+
+      const data = (await response.json()) as OpenAiChatResponse;
+      const content = data.choices?.[0]?.message?.content;
+      if (!content) {
+        throw new Error('LLM returned empty content');
+      }
+
+      return {
+        rawJson: content,
+        tokensUsed: Number(data.usage?.total_tokens ?? 0),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  generateMockQuestion(
+    session: InterviewSessionState,
+    turnIndex: number,
+    usedKeys: Set<string>,
+  ): InterviewQuestion {
+    const picked = pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys);
+    const angle =
+      MOCK_QUESTION_ANGLES[(turnIndex - 1) % MOCK_QUESTION_ANGLES.length] ??
+      MOCK_QUESTION_ANGLES[0]!;
+    const lineRange = `L${picked.evidence.startLine}-L${picked.evidence.endLine}`;
+
+    return {
+      turnIndex,
+      question: angle.template(picked.evidence.filePath, picked.evidence.symbolName, lineRange),
+      intent: angle.intent,
+      evidence: picked.evidence,
+    };
+  }
+
+  generateMockReport(session: InterviewSessionState): DiagnosticReport {
+    const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
+    const avgLen =
+      answeredCount > 0
+        ? session.turns.reduce((sum, t) => sum + (t.userAnswer?.trim().length ?? 0), 0) /
+          answeredCount
+        : 0;
+    const baseScore = Math.min(90, Math.max(58, Math.round(62 + Math.min(22, avgLen / 8))));
+
+    const firstTurn = session.turns[0];
+    const secondTurn = session.turns[1] ?? firstTurn;
+    const firstEv = firstTurn?.evidence ?? pickFallbackEvidence(session.repoAnalysis.indexedFiles, new Set()).evidence;
+    const secondEv = secondTurn?.evidence ?? firstEv;
+
+    return {
+      overallScore: baseScore,
+      summary: `已完成 ${session.owner}/${session.repo} 的 6 轮代码驱动模拟面试（当前为离线 Mock 模式，填入 LLM_API_KEY 后可切换真实大模型深度评审）。你的回答整体覆盖了基本实现，但在并发保护、边界量化和失败降级说明上还可以更扎实。`,
+      strengths: [
+        `核心项目结构清晰，已完成 ${session.repoAnalysis.indexedFiles.length} 个重点模块的符号索引。`,
+        `能够针对真实代码位置（如 \`${firstEv.filePath}\`）展开解释，具备工程落地视角。`,
+      ],
+      blindSpots: [
+        {
+          title: '异常路径与降级策略阐述不够量化',
+          severity: 'high',
+          analysis: `围绕 \`${firstEv.symbolName}\` 的回答偏重主流程，缺少超时阈值、重试次数与故障降级后的用户可见行为。`,
+          suggestion: '提前梳理 3 类高频故障（依赖超时、非法输入、并发冲突），用“现象→定位→兜底→指标”结构作答。',
+          evidence: firstEv,
+        },
+        {
+          title: '并发与性能边界缺少实测数据支撑',
+          severity: 'medium',
+          analysis: `在 \`${secondEv.filePath}\` 相关追问中，对规模放大 100 倍后的复杂度与瓶颈判断偏定性。`,
+          suggestion: '补充关键路径的压测数据或缓存命中率对比（如优化前后 P95 耗时、API 调用次数变化）。',
+          evidence: secondEv,
+        },
+      ],
+      starRewrites: [
+        {
+          title: `${session.repo} 核心模块架构梳理与稳定性加固`,
+          situation: `在 ${session.repo} 项目的 \`${firstEv.filePath}\` 等核心模块迭代中，缺乏统一的边界校验与故障降级规范。`,
+          task: '在不破坏现有外部接口的前提下，提升核心链路的可维护性与异常容错能力。',
+          action: `围绕 \`${firstEv.symbolName}\` 抽象输入校验与错误处理边界，补齐离线单元测试并收敛模块依赖。`,
+          result: '核心路径缺陷回归成本明显降低，代码结构满足高内聚低耦合的工程规范（建议填入实际指标）。',
+          markdown: `- **${session.repo} 核心模块稳定性加固**：针对 \`${firstEv.filePath}\` 边界校验不足问题，围绕 \`${firstEv.symbolName}\` 抽离统一校验与异常处理逻辑并补齐离线单测，显著提升核心链路可维护性。`,
+        },
+        {
+          title: `${session.repo} 关键路径性能与可观测性优化`,
+          situation: `随着 ${session.targetRole} 场景下请求量增长，\`${secondEv.filePath}\` 所在路径面临重复计算与高延迟风险。`,
+          task: '识别关键瓶颈并建立低成本的性能保护与监控机制。',
+          action: `分析 \`${secondEv.symbolName}\` 调用链路，引入缓存复用、限流保护或并发控制策略并输出前后对比基线。`,
+          result: '有效降低冗余开销并保障高负载下的服务稳定性（建议填入实际 QPS / 延迟 / 命中率数据）。',
+          markdown: `- **${session.repo} 关键路径性能优化**：定位 \`${secondEv.filePath}\`（\`${secondEv.symbolName}\`）的冗余开销瓶颈，设计缓存复用与限流保护策略，显著改善请求延迟与稳定性。`,
+        },
+      ],
+    };
+  }
+}

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { TopNav } from '../components/TopNav';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -10,9 +11,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="zh-CN">
-      <body className="flex min-h-screen flex-col antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+      <body className="flex min-h-dvh flex-col antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+        <TopNav />
         <div className="flex-1">{children}</div>
-        <footer className="border-t border-slate-800/80 px-6 py-6 text-center font-mono text-[11px] text-slate-500">
+        <footer className="border-t border-white/[0.06] px-6 py-7 text-center font-mono text-[11px] text-slate-500 print:hidden">
           CodeGrill · 纯静态只读分析，绝不执行任何目标仓库代码 · 诊断报告与 STAR 建议仅供面试练习参考
         </footer>
       </body>

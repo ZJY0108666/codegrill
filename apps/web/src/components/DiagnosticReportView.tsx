@@ -203,16 +203,18 @@ export function DiagnosticReportView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-800 bg-[#11161f] p-6">
+      <div className="surface-card report-card flex flex-wrap items-center justify-between gap-4 rounded-2xl p-6 sm:p-7">
         <div>
           <p className="font-mono text-xs text-emerald-400">
             已完成 {session.maxTurns} 轮代码拷打 · {session.owner}/{session.repo}@
             {session.commitSha.slice(0, 7)}
             {readOnly ? ' · 只读分享报告' : ''}
           </p>
-          <h2 className="mt-1 text-2xl font-semibold text-slate-50">
+          <h2 className="mt-1.5 text-2xl font-semibold tracking-tight text-white">
             面试盲区诊断报告 ·{' '}
-            <span className="font-mono text-emerald-400">{report.overallScore}</span>
+            <span className="tabular-nums-text font-mono text-emerald-400">
+              {report.overallScore}
+            </span>
             <span className="text-base font-normal text-slate-500"> / 100</span>
           </h2>
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">{report.summary}</p>
@@ -223,7 +225,7 @@ export function DiagnosticReportView({
             <button
               type="button"
               onClick={handleShare}
-              className="inline-flex items-center gap-1.5 rounded border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200 transition hover:border-sky-400"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20 active:scale-[0.985]"
             >
               {copiedId === 'share-url' ? (
                 <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -236,7 +238,7 @@ export function DiagnosticReportView({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 transition hover:border-emerald-500/60"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.985]"
           >
             <Printer className="h-3.5 w-3.5" />
             打印 / 导出 PDF
@@ -246,7 +248,7 @@ export function DiagnosticReportView({
               <button
                 type="button"
                 onClick={() => void copyText(session.reportMarkdown ?? '', 'full-md')}
-                className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 transition hover:border-emerald-500/60"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.985]"
               >
                 {copiedId === 'full-md' ? (
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -258,7 +260,7 @@ export function DiagnosticReportView({
               <button
                 type="button"
                 onClick={handleDownload}
-                className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-emerald-500"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.5)] transition hover:bg-emerald-400 active:scale-[0.985]"
               >
                 <Download className="h-3.5 w-3.5" />
                 下载 .md
@@ -269,7 +271,7 @@ export function DiagnosticReportView({
             <button
               type="button"
               onClick={onReset}
-              className="inline-flex items-center gap-1.5 rounded border border-slate-700 px-3 py-2 text-xs text-slate-300 transition hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.03] px-3.5 py-2 text-xs text-slate-300 transition hover:bg-white/[0.08] hover:text-white active:scale-[0.985]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               开始新一轮
@@ -279,7 +281,7 @@ export function DiagnosticReportView({
       </div>
 
       {report.dimensions && (
-        <section className="report-card rounded-lg border border-slate-800 bg-[#11161f] p-6">
+        <section className="surface-card report-card rounded-2xl p-6 sm:p-7">
           <h3 className="mb-4 flex items-center gap-2 text-base font-medium text-slate-100">
             <Gauge className="h-4 w-4 text-emerald-400" />
             五维能力评分
@@ -311,7 +313,7 @@ export function DiagnosticReportView({
         </section>
       )}
 
-      <section className="report-card rounded-lg border border-slate-800 bg-[#11161f] p-6">
+      <section className="surface-card report-card rounded-2xl p-6 sm:p-7">
         <h3 className="mb-3 text-base font-medium text-slate-100">亮点与优势</h3>
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-300">
           {report.strengths.map((item) => (
@@ -329,7 +331,7 @@ export function DiagnosticReportView({
           {report.blindSpots.map((spot) => (
             <div
               key={`${spot.title}-${spot.evidence.filePath}`}
-              className="report-card rounded-lg border border-slate-800 bg-[#11161f] p-5"
+              className="surface-card report-card rounded-2xl p-5"
             >
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h4 className="text-sm font-semibold text-slate-100">{spot.title}</h4>
@@ -396,7 +398,7 @@ export function DiagnosticReportView({
           {activeStars.map((star, idx) => (
             <div
               key={`${starLang}-${star.title}`}
-              className="report-card rounded-lg border border-slate-800 bg-[#11161f] p-5"
+              className="surface-card report-card rounded-2xl p-5"
             >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <h4 className="text-sm font-semibold text-slate-100">{star.title}</h4>
@@ -459,7 +461,7 @@ export function DiagnosticReportView({
               return (
                 <div
                   key={turn.turnIndex}
-                  className="rounded-lg border border-slate-800 bg-[#11161f] px-4 py-3"
+                  className="surface-card rounded-2xl px-4 py-3"
                 >
                   <button
                     type="button"

@@ -185,26 +185,26 @@ export function InterviewWorkspace({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#11161f] px-5 py-3.5">
-        <div className="flex flex-wrap items-center gap-2.5 font-mono text-xs">
-          <span className="inline-flex items-center gap-1.5 text-slate-100">
+      <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+          <span className="inline-flex items-center gap-1.5 font-medium text-slate-100">
             <Terminal className="h-4 w-4 text-emerald-400" />
             {session.owner}/{session.repo}@{session.commitSha.slice(0, 7)}
           </span>
-          <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+          <span className="tabular-nums-text rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
             第 {session.currentTurn} / {session.maxTurns} 轮
           </span>
-          <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
+          <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-slate-300">
             {ROLE_LABELS[session.targetRole]}
           </span>
-          <span className="rounded border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-violet-300">
+          <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-slate-300">
             {STRICTNESS_LABELS[session.strictness]}
           </span>
           <span
-            className={`rounded border px-2 py-0.5 ${
+            className={`rounded-md border px-2 py-0.5 font-sans ${
               session.llmMode === 'live'
-                ? 'border-sky-500/40 bg-sky-500/10 text-sky-300'
-                : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
             }`}
           >
             模式：{LLM_MODE_LABELS[session.llmMode]}
@@ -213,19 +213,19 @@ export function InterviewWorkspace({
         <button
           type="button"
           onClick={onReset}
-          className="inline-flex items-center gap-1.5 rounded border border-slate-700 px-2.5 py-1 font-mono text-xs text-slate-300 transition hover:border-slate-500 hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-1.5 font-mono text-xs text-slate-300 transition hover:bg-white/[0.08] hover:text-white active:scale-[0.985]"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           重新开始
         </button>
       </div>
 
-      <div className="flex rounded-lg border border-slate-800 bg-[#11161f] p-1 font-mono text-xs lg:hidden">
+      <div className="surface-card flex rounded-xl p-1 font-mono text-xs lg:hidden">
         <button
           type="button"
           onClick={() => setMobileTab('chat')}
-          className={`flex-1 rounded py-2 transition ${
-            mobileTab === 'chat' ? 'bg-emerald-600 text-white' : 'text-slate-400'
+          className={`flex-1 rounded-lg py-2 font-medium transition ${
+            mobileTab === 'chat' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
           }`}
         >
           面试对话 ({session.currentTurn}/{session.maxTurns})
@@ -233,8 +233,8 @@ export function InterviewWorkspace({
         <button
           type="button"
           onClick={() => setMobileTab('code')}
-          className={`flex-1 rounded py-2 transition ${
-            mobileTab === 'code' ? 'bg-emerald-600 text-white' : 'text-slate-400'
+          className={`flex-1 rounded-lg py-2 font-medium transition ${
+            mobileTab === 'code' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
           }`}
         >
           精准代码证据
@@ -243,7 +243,7 @@ export function InterviewWorkspace({
 
       <div className="grid gap-6 lg:grid-cols-12">
         <div
-          className={`flex-col rounded-lg border border-slate-800 bg-[#11161f] lg:col-span-7 lg:flex ${
+          className={`surface-card flex-col rounded-2xl lg:col-span-7 lg:flex ${
             mobileTab === 'chat' ? 'flex' : 'hidden'
           }`}
         >
@@ -374,7 +374,7 @@ export function InterviewWorkspace({
             )}
           </div>
 
-          <form onSubmit={handleSubmit} className="border-t border-slate-800 p-4">
+          <form onSubmit={handleSubmit} className="border-t border-white/[0.06] p-4 sm:p-5">
             <textarea
               rows={3}
               value={answer}
@@ -389,11 +389,11 @@ export function InterviewWorkspace({
                   ? '最后一轮回答：提交后将生成《盲区诊断 + STAR 简历改写报告》…（Ctrl+Enter 提交）'
                   : '输入你的技术思路、边界兜底或量化取舍…若回答含糊将触发连环深挖（Ctrl+Enter 提交）'
               }
-              className="mb-1.5 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+              className="mb-1.5 w-full resize-none rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
             <div className="mb-3 flex items-center justify-between font-mono text-[11px] text-slate-500">
               <span>Ctrl+Enter / Cmd+Enter 提交 · 草稿自动本地保存</span>
-              <span className={answer.length > 3800 ? 'text-amber-300' : undefined}>
+              <span className={`tabular-nums-text ${answer.length > 3800 ? 'text-amber-300' : ''}`}>
                 {answer.length} / 4000
               </span>
             </div>
@@ -401,7 +401,7 @@ export function InterviewWorkspace({
             {errorMessage && (
               <div
                 role="alert"
-                className="mb-3 flex items-center justify-between gap-2 rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
               >
                 <div className="flex items-start gap-2">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
@@ -411,7 +411,7 @@ export function InterviewWorkspace({
                   type="button"
                   onClick={() => void handleSubmit()}
                   disabled={isStreaming}
-                  className="shrink-0 rounded border border-rose-400/50 px-2 py-0.5 font-mono text-[11px] text-rose-100 hover:bg-rose-500/20 disabled:opacity-50"
+                  className="shrink-0 rounded-lg border border-rose-400/50 px-2.5 py-1 font-mono text-[11px] text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-50"
                 >
                   重试本轮
                 </button>
@@ -421,7 +421,7 @@ export function InterviewWorkspace({
             <button
               type="submit"
               disabled={isStreaming}
-              className="inline-flex w-full items-center justify-center gap-2 rounded bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 shadow-[0_8px_20px_-8px_rgba(16,185,129,0.5)] transition hover:bg-emerald-400 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isStreaming ? (
                 <>

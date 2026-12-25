@@ -119,10 +119,10 @@ export function CodeEvidencePanel({ turn, indexedFile }: CodeEvidencePanelProps)
         : turn.codeSnippet.split(/\r?\n/).map((content, idx) => ({ lineNumber: idx + 1, content }));
 
   return (
-    <div className="rounded-lg border border-slate-800 bg-[#11161f] p-5">
+    <div className="surface-card rounded-2xl p-5">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-medium text-slate-100">
-          <Code2 className="h-4 w-4 text-sky-400" />
+          <Code2 className="h-4 w-4 text-emerald-400" />
           精准代码证据定位
         </h3>
         <span className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-400">
@@ -131,7 +131,7 @@ export function CodeEvidencePanel({ turn, indexedFile }: CodeEvidencePanelProps)
         </span>
       </div>
 
-      <div className="mb-3 space-y-1.5 rounded border border-slate-800 bg-[#0b0e14] p-3 font-mono text-xs">
+      <div className="mb-3 space-y-1.5 rounded-xl border border-white/[0.07] bg-[#090b0f]/90 p-3 font-mono text-xs">
         <div className="flex items-start justify-between gap-2">
           <span className="break-all text-emerald-300">{turn.evidence.filePath}</span>
           {slice?.githubUrl && (
@@ -155,8 +155,8 @@ export function CodeEvidencePanel({ turn, indexedFile }: CodeEvidencePanelProps)
         <p className="font-sans text-[11px] text-slate-400">考察意图：{turn.intent}</p>
       </div>
 
-      <div className="overflow-hidden rounded border border-slate-800 bg-[#0b0e14]">
-        <div className="flex items-center justify-between border-b border-slate-800/90 px-3 py-1.5 font-mono text-[10px] text-slate-500">
+      <div className="overflow-hidden rounded-xl border border-white/[0.07] bg-[#090b0f]">
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-2 font-mono text-[10px] text-slate-500">
           <span>
             {expanded
               ? `完整文件 · ${displayLines.length} 行`

@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   CreateInterviewRequestSchema,
@@ -22,37 +21,51 @@ import {
   Code2,
   FileCode2,
   GitBranch,
-  History,
   Loader2,
   Network,
   Play,
   ShieldCheck,
-  Terminal,
+  Sparkles,
 } from 'lucide-react';
 import { getClientHeaders } from '../lib/client-id';
 import { ROLE_LABELS } from '../lib/labels';
 
-const SAMPLE_REPOS: Array<{ label: string; url: string; role: TargetRole; jd: string }> = [
+const SAMPLE_REPOS: Array<{
+  label: string;
+  tag: string;
+  dotClass: string;
+  url: string;
+  role: TargetRole;
+  jd: string;
+}> = [
   {
-    label: 'vercel/swr (TS 前端)',
+    label: 'vercel/swr',
+    tag: 'TS 前端',
+    dotClass: 'bg-sky-400',
     url: 'https://github.com/vercel/swr',
     role: 'frontend',
     jd: '负责前端核心架构设计与性能优化，深入理解 React Hooks、TypeScript 类型系统、并发请求去重与客户端缓存状态机。',
   },
   {
-    label: 'pallets/flask (Python 后端)',
+    label: 'pallets/flask',
+    tag: 'Python 后端',
+    dotClass: 'bg-amber-400',
     url: 'https://github.com/pallets/flask',
     role: 'backend',
     jd: '负责 Web 后端服务开发与框架维护，熟悉 HTTP 路由调度、中间件机制、上下文管理及异常边界处理。',
   },
   {
-    label: 'gin-gonic/gin (Go 后端)',
+    label: 'gin-gonic/gin',
+    tag: 'Go 后端',
+    dotClass: 'bg-cyan-400',
     url: 'https://github.com/gin-gonic/gin',
     role: 'backend',
     jd: '负责高并发 API 服务开发，熟悉 Go 语言接口设计、路由树实现、中间件责任链以及内存与性能调优。',
   },
   {
-    label: 'dtolnay/anyhow (Rust 后端)',
+    label: 'dtolnay/anyhow',
+    tag: 'Rust 后端',
+    dotClass: 'bg-orange-400',
     url: 'https://github.com/dtolnay/anyhow',
     role: 'backend',
     jd: '负责 Rust 基础库与高可靠后端服务研发，深入理解错误处理、Trait 抽象、内存布局与零成本封装。',
@@ -141,8 +154,7 @@ export default function HomePage() {
     return parsed.data;
   };
 
-  const handleStartInterview = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const startInterview = async () => {
     const data = validateInput();
     if (!data) return;
 
@@ -225,6 +237,11 @@ export default function HomePage() {
     }
   };
 
+  const handleStartInterview = (event: React.FormEvent) => {
+    event.preventDefault();
+    void startInterview();
+  };
+
   const handleAnalyzeOnly = async () => {
     const data = validateInput();
     if (!data) return;
@@ -277,60 +294,57 @@ export default function HomePage() {
   const isLoading = status === 'loading-interview' || status === 'loading-analyze';
 
   return (
-    <main className="mx-auto max-w-6xl px-6 py-12">
-      <header className="mb-10 flex flex-col gap-4 border-b border-slate-800 pb-8 md:flex-row md:items-end md:justify-between">
-        <div>
-          <div className="mb-3 inline-flex items-center gap-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-xs text-emerald-300">
-            <Terminal className="h-3.5 w-3.5" />
-            v1.0 · 支持 TS / JS / Python / Go / Java / Rust · 零代码执行
-          </div>
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-50 md:text-4xl">
-            CodeGrill
-          </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400 md:text-base">
-            基于真实公开 GitHub 仓库的硬核 AI 模拟面试官。不问通用八股，只盯着你某一行真实代码与
-            回答漏洞连环深挖。
-          </p>
+    <main className="mx-auto max-w-6xl px-6 pb-20 pt-10">
+      <section className="mb-10 max-w-3xl">
+        <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
+          <Sparkles className="h-3 w-3" />
+          v1.0 · TS / JS / Python / Go / Java / Rust · 最高 200 MB / 10,000 文件
         </div>
-        <div className="flex items-center gap-3 font-mono text-xs text-slate-400">
-          <Link
-            href="/history"
-            className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-200 transition hover:border-emerald-500/60"
-          >
-            <History className="h-3.5 w-3.5" />
-            历史记录
-          </Link>
-          <span className="hidden items-center gap-1.5 sm:inline-flex">
-            <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            纯静态只读解析
-          </span>
-        </div>
-      </header>
+        <h1 className="text-3xl font-semibold leading-[1.15] tracking-tight text-white sm:text-5xl">
+          盯住你的真实代码，进行一场硬核模拟面试
+        </h1>
+        <p className="mt-4 max-w-2xl text-sm leading-relaxed text-slate-400 sm:text-base">
+          不问空泛八股。输入目标岗位 JD 与公开 GitHub 仓库链接，自动构建依赖枢纽图并提取 AST 骨架，
+          逐行追问你的实现取舍、边界兜底与架构权衡。
+        </p>
+      </section>
 
       <section className="grid gap-8 lg:grid-cols-12">
         <form
           onSubmit={handleStartInterview}
-          className="rounded-lg border border-slate-800 bg-[#11161f] p-6 lg:col-span-7"
+          className="surface-card rounded-2xl p-6 sm:p-7 lg:col-span-7"
         >
-          <div className="mb-5 flex items-center justify-between">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-4">
             <h2 className="flex items-center gap-2 text-base font-medium text-slate-100">
-              <GitBranch className="h-4 w-4 text-slate-400" />
+              <GitBranch className="h-4 w-4 text-emerald-400" />
               配置你的模拟面试
             </h2>
-            <span className="font-mono text-xs text-slate-500">实时流式解析 · 支持刷新恢复</span>
+            <span className="font-mono text-[11px] text-slate-500">实时流式解析 · 支持刷新恢复</span>
           </div>
 
-          <div className="mb-4 flex flex-wrap gap-2">
-            {SAMPLE_REPOS.map((sample) => (
-              <button
-                key={sample.url}
-                type="button"
-                onClick={() => applySample(sample)}
-                className="rounded border border-slate-700 bg-slate-900/70 px-2.5 py-1 font-mono text-xs text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300"
-              >
-                {sample.label}
-              </button>
-            ))}
+          <div className="mb-5">
+            <p className="mb-2 text-[11px] font-medium text-slate-400">快速体验开源仓库</p>
+            <div className="flex flex-wrap gap-2">
+              {SAMPLE_REPOS.map((sample) => {
+                const isSelected = repoUrl === sample.url;
+                return (
+                  <button
+                    key={sample.url}
+                    type="button"
+                    onClick={() => applySample(sample)}
+                    className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 font-mono text-xs transition active:scale-[0.985] ${
+                      isSelected
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                        : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${sample.dotClass}`} />
+                    <span>{sample.label}</span>
+                    <span className="text-[10px] text-slate-500">{sample.tag}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="repoUrl">
@@ -342,22 +356,22 @@ export default function HomePage() {
             value={repoUrl}
             onChange={(e) => setRepoUrl(e.target.value)}
             placeholder="https://github.com/owner/repo"
-            className="mb-4 w-full rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 font-mono text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+            className="mb-5 w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 font-mono text-sm text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
 
-          <div className="mb-4 grid gap-4 sm:grid-cols-2">
+          <div className="mb-5 grid gap-4 sm:grid-cols-2">
             <div>
               <span className="mb-1.5 block text-xs font-medium text-slate-300">目标方向</span>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-[#090b0f] p-1">
                 {(['frontend', 'backend', 'fullstack'] as const).map((role) => (
                   <button
                     key={role}
                     type="button"
                     onClick={() => setTargetRole(role)}
-                    className={`rounded border px-2 py-1.5 text-xs transition ${
+                    className={`rounded-lg px-2 py-1.5 text-xs font-medium transition active:scale-[0.985] ${
                       targetRole === role
-                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
-                        : 'border-slate-700 bg-[#0b0e14] text-slate-400 hover:border-slate-600'
+                        ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
+                        : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
                     }`}
                   >
                     {ROLE_LABELS[role]}
@@ -368,16 +382,16 @@ export default function HomePage() {
 
             <div>
               <span className="mb-1.5 block text-xs font-medium text-slate-300">面试轮数</span>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-[#090b0f] p-1">
                 {ROUND_OPTIONS.map((rounds) => (
                   <button
                     key={rounds}
                     type="button"
                     onClick={() => setMaxTurns(rounds)}
-                    className={`rounded border px-2 py-1.5 font-mono text-xs transition ${
+                    className={`tabular-nums-text rounded-lg px-2 py-1.5 font-mono text-xs font-medium transition active:scale-[0.985] ${
                       maxTurns === rounds
-                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
-                        : 'border-slate-700 bg-[#0b0e14] text-slate-400 hover:border-slate-600'
+                        ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
+                        : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
                     }`}
                   >
                     {rounds} 轮
@@ -387,22 +401,28 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="mb-4">
+          <div className="mb-5">
             <span className="mb-1.5 block text-xs font-medium text-slate-300">面试严格度</span>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-[#090b0f] p-1">
               {STRICTNESS_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
                   onClick={() => setStrictness(opt.value)}
-                  className={`rounded border px-2.5 py-2 text-left transition ${
+                  className={`rounded-lg px-2.5 py-2 text-left transition active:scale-[0.985] ${
                     strictness === opt.value
-                      ? 'border-violet-500/70 bg-violet-500/15 text-violet-200'
-                      : 'border-slate-700 bg-[#0b0e14] text-slate-400 hover:border-slate-600'
+                      ? 'bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/35'
+                      : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
                   }`}
                 >
                   <div className="text-xs font-medium">{opt.label}</div>
-                  <div className="text-[10px] text-slate-500">{opt.hint}</div>
+                  <div
+                    className={`mt-0.5 text-[10px] ${
+                      strictness === opt.value ? 'text-emerald-300/75' : 'text-slate-500'
+                    }`}
+                  >
+                    {opt.hint}
+                  </div>
                 </button>
               ))}
             </div>
@@ -417,9 +437,9 @@ export default function HomePage() {
             value={jdText}
             onChange={(e) => setJdText(e.target.value)}
             placeholder="粘贴招聘 JD 中的岗位职责与任职要求，用于核心文件相关性打分与追问侧重..."
-            className="mb-1.5 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+            className="mb-1.5 w-full resize-none rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
-          <div className="mb-4 flex items-center justify-between font-mono text-[11px] text-slate-500">
+          <div className="mb-5 flex items-center justify-between font-mono text-[11px] text-slate-500">
             <span>
               {jdText.trim().length > 0 && jdText.trim().length < 20 ? (
                 <span className="text-amber-300">还差 {20 - jdText.trim().length} 字</span>
@@ -427,7 +447,7 @@ export default function HomePage() {
                 '用于核心文件相关性加权与追问侧重'
               )}
             </span>
-            <span className={jdText.length > 7600 ? 'text-amber-300' : undefined}>
+            <span className={`tabular-nums-text ${jdText.length > 7600 ? 'text-amber-300' : ''}`}>
               {jdText.length} / 8000
             </span>
           </div>
@@ -442,14 +462,14 @@ export default function HomePage() {
             value={focusNote}
             onChange={(e) => setFocusNote(e.target.value)}
             placeholder="例如：我主要负责缓存与鉴权模块，请重点追问并发一致性"
-            className="mb-5 w-full rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+            className="mb-6 w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
 
-          <div className="flex flex-col gap-2.5 sm:flex-row">
+          <div className="flex flex-col gap-3 sm:flex-row">
             <button
               type="submit"
               disabled={isLoading}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 shadow-[0_8px_24px_-8px_rgba(16,185,129,0.55)] transition hover:bg-emerald-400 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {status === 'loading-interview' ? (
                 <>
@@ -458,7 +478,7 @@ export default function HomePage() {
                 </>
               ) : (
                 <>
-                  <Play className="h-4 w-4" />
+                  <Play className="h-4 w-4 fill-current" />
                   开始 {maxTurns} 轮模拟面试
                 </>
               )}
@@ -467,7 +487,7 @@ export default function HomePage() {
               type="button"
               disabled={isLoading}
               onClick={() => void handleAnalyzeOnly()}
-              className="inline-flex items-center justify-center gap-2 rounded border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.09] bg-white/[0.04] px-5 py-3 text-sm font-medium text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {status === 'loading-analyze' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -479,23 +499,25 @@ export default function HomePage() {
           </div>
 
           {status === 'loading-interview' && jobProgress.length > 0 && (
-            <div className="mt-4 space-y-2 rounded border border-slate-800 bg-[#0b0e14] p-4 font-mono text-xs">
+            <div className="mt-5 space-y-2.5 rounded-xl border border-white/[0.08] bg-[#090b0f]/90 p-4 font-mono text-xs">
               {jobProgress.map((item, idx) => {
                 const isLast = idx === jobProgress.length - 1;
                 return (
                   <div key={item.stage} className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-2">
+                    <div className="flex items-start gap-2.5">
                       {isLast ? (
-                        <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
+                        <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
                       ) : (
                         <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                       )}
                       <div>
                         <span className="text-slate-200">{STAGE_LABELS[item.stage]}</span>
-                        <p className="text-[11px] text-slate-500">{item.message}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">{item.message}</p>
                       </div>
                     </div>
-                    <span className="shrink-0 text-[10px] text-slate-500">{item.elapsedMs}ms</span>
+                    <span className="tabular-nums-text shrink-0 text-[10px] text-slate-500">
+                      {item.elapsedMs}ms
+                    </span>
                   </div>
                 );
               })}
@@ -505,7 +527,7 @@ export default function HomePage() {
           {status === 'error' && (
             <div
               role="alert"
-              className="mt-4 flex items-start gap-2.5 rounded border border-rose-500/40 bg-rose-500/10 px-3.5 py-3 text-xs leading-relaxed text-rose-200"
+              className="mt-5 flex items-start gap-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs leading-relaxed text-rose-200"
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
               <p>{errorMessage}</p>
@@ -515,7 +537,7 @@ export default function HomePage() {
           {status === 'success' && result && (
             <div
               role="status"
-              className="mt-4 flex items-center gap-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
+              className="mt-5 flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200"
             >
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
               <span>
@@ -528,86 +550,114 @@ export default function HomePage() {
           )}
         </form>
 
-        <aside className="flex flex-col gap-4 lg:col-span-5">
-          <div className="rounded-lg border border-slate-800 bg-[#11161f] p-6">
-            <h2 className="mb-4 flex items-center gap-2 text-base font-medium text-slate-100">
-              <FileCode2 className="h-4 w-4 text-slate-400" />
+        <aside className="flex flex-col gap-5 lg:col-span-5">
+          <div className="surface-card rounded-2xl p-6 sm:p-7">
+            <h2 className="mb-6 flex items-center gap-2 text-base font-medium text-slate-100">
+              <FileCode2 className="h-4 w-4 text-emerald-400" />
               四阶段核心管线
             </h2>
-            <ol className="space-y-4">
+            <ol className="relative space-y-6 before:absolute before:bottom-3 before:left-[13px] before:top-3 before:w-px before:bg-white/[0.08]">
               {PIPELINE_STEPS.map((item) => (
-                <li key={item.step} className="flex gap-3">
-                  <span className="mt-0.5 font-mono text-xs text-emerald-400">{item.step}</span>
-                  <div>
-                    <h3 className="text-sm font-medium text-slate-200">{item.title}</h3>
-                    <p className="mt-0.5 text-xs leading-relaxed text-slate-400">{item.desc}</p>
+                <li key={item.step} className="relative flex gap-4">
+                  <span className="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-emerald-500/30 bg-[#0d1413] font-mono text-[11px] font-semibold text-emerald-300">
+                    {item.step}
+                  </span>
+                  <div className="pt-0.5">
+                    <h3 className="text-sm font-medium text-slate-100">{item.title}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.desc}</p>
                   </div>
                 </li>
               ))}
             </ol>
           </div>
 
-          <div className="rounded-lg border border-slate-800 bg-[#11161f] p-5 text-xs leading-relaxed text-slate-400">
-            <p className="font-mono text-slate-300">安全边界承诺</p>
-            <ul className="mt-2 list-disc space-y-1 pl-4">
-              <li>绝不执行目标仓库任何代码、依赖安装或构建脚本</li>
-              <li>严格 GitHub URL 白名单防 SSRF，禁止内网地址与路径穿越</li>
-              <li>源码与用户自述一律放入不可信隔离标签，防 Prompt Injection</li>
+          <div className="surface-card rounded-2xl p-6 text-xs leading-relaxed text-slate-400">
+            <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              安全边界承诺
+            </p>
+            <ul className="mt-3 space-y-2 text-xs text-slate-400">
+              <li className="flex items-start gap-2">
+                <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
+                绝不执行目标仓库任何代码、依赖安装或构建脚本
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
+                严格 GitHub URL 白名单防 SSRF，禁止内网地址与路径穿越
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
+                源码与用户自述一律放入不可信隔离标签，防 Prompt 注入
+              </li>
             </ul>
           </div>
         </aside>
       </section>
 
       {result && (
-        <section className="mt-8 rounded-lg border border-slate-800 bg-[#11161f] p-6">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+        <section className="surface-card mt-8 rounded-2xl p-6 sm:p-7">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] pb-5">
             <div>
-              <h2 className="font-mono text-base font-semibold text-slate-100">
-                {result.owner}/{result.repo}
-                <span className="ml-2 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs font-normal text-slate-300">
+              <h2 className="flex flex-wrap items-center gap-2 font-mono text-base font-semibold text-slate-100">
+                <span>
+                  {result.owner}/{result.repo}
+                </span>
+                <span className="rounded-md border border-white/[0.08] bg-[#090b0f] px-2 py-0.5 text-xs font-normal text-slate-300">
                   {result.defaultBranch}@{result.commitSha.slice(0, 7)}
                 </span>
                 {result.cached && (
-                  <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-normal text-emerald-300">
+                  <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-sans text-[11px] font-medium text-emerald-300">
                     命中缓存
                   </span>
                 )}
               </h2>
-              <p className="mt-1 font-mono text-xs text-slate-400">
+              <p className="tabular-nums-text mt-1.5 font-mono text-xs text-slate-400">
                 总文件 {result.totalFiles} → 过滤后 {result.filteredFiles} · 体积{' '}
                 {(result.sizeKb / 1024).toFixed(1)} MB · Repo Map {result.estimatedRepoMapTokens}{' '}
                 / {REPO_LIMITS.maxRepoMapTokens} tokens
               </p>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {Object.entries(result.languageSummary)
-                .sort((a, b) => b[1] - a[1])
-                .map(([lang, count]) => (
-                  <span
-                    key={lang}
-                    className="rounded border border-slate-700 bg-[#0b0e14] px-2 py-0.5 font-mono text-xs text-slate-300"
-                  >
-                    {lang}: {count}
-                  </span>
-                ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => void startInterview()}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.5)] transition hover:bg-emerald-400 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                基于本次解析开始面试
+              </button>
             </div>
           </div>
 
+          <div className="mb-5 flex flex-wrap gap-1.5">
+            {Object.entries(result.languageSummary)
+              .sort((a, b) => b[1] - a[1])
+              .map(([lang, count]) => (
+                <span
+                  key={lang}
+                  className="tabular-nums-text rounded-md border border-white/[0.08] bg-[#090b0f] px-2.5 py-0.5 font-mono text-xs text-slate-300"
+                >
+                  {lang}: {count}
+                </span>
+              ))}
+          </div>
+
           {result.importHubs && result.importHubs.length > 0 && (
-            <div className="mb-5 rounded border border-slate-800 bg-[#0b0e14] p-4">
-              <h3 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-200">
-                <Network className="h-3.5 w-3.5 text-sky-400" />
+            <div className="mb-6 rounded-xl border border-white/[0.07] bg-[#090b0f]/80 p-4">
+              <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                <Network className="h-3.5 w-3.5 text-emerald-400" />
                 架构依赖枢纽 Top 5（Import Graph 扇入度）
               </h3>
               <div className="flex flex-wrap gap-2 font-mono text-[11px]">
                 {result.importHubs.map((hub) => (
                   <span
                     key={hub.path}
-                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-300"
+                    className="tabular-nums-text rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-slate-300"
                   >
                     {hub.path}{' '}
-                    <span className="text-sky-300">被引用 {hub.inDegree}</span>{' '}
+                    <span className="text-emerald-300">被引用 {hub.inDegree}</span>{' '}
                     <span className="text-slate-500">· 引用 {hub.outDegree}</span>
                   </span>
                 ))}
@@ -622,11 +672,11 @@ export default function HomePage() {
             {result.indexedFiles.map((file) => (
               <div
                 key={file.path}
-                className="rounded border border-slate-800 bg-[#0b0e14] p-4 font-mono text-xs"
+                className="rounded-xl border border-white/[0.07] bg-[#090b0f]/80 p-4 font-mono text-xs transition hover:border-white/[0.14]"
               >
                 <div className="flex items-start justify-between gap-2">
                   <span className="break-all font-medium text-emerald-300">{file.path}</span>
-                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
+                  <span className="tabular-nums-text shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-slate-300">
                     权重 {file.score}
                   </span>
                 </div>
@@ -634,13 +684,13 @@ export default function HomePage() {
                   {file.language} · {file.lineCount} 行 · {file.scoreReasons.join(' · ')}
                 </p>
                 {file.symbols.length > 0 ? (
-                  <ul className="mt-2.5 space-y-1 border-t border-slate-800/80 pt-2 text-[11px] text-slate-300">
+                  <ul className="mt-2.5 space-y-1 border-t border-white/[0.06] pt-2.5 text-[11px] text-slate-300">
                     {file.symbols.slice(0, 6).map((sym) => (
                       <li key={`${sym.kind}-${sym.name}-${sym.startLine}`} className="truncate">
-                        <span className="text-slate-500">
+                        <span className="tabular-nums-text text-slate-500">
                           [L{sym.startLine}-L{sym.endLine}]
                         </span>{' '}
-                        <span className="text-sky-300">{sym.kind}</span> {sym.name}
+                        <span className="text-emerald-300/80">{sym.kind}</span> {sym.name}
                       </li>
                     ))}
                     {file.symbols.length > 6 && (
@@ -658,7 +708,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setShowRepoMap((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300 hover:text-emerald-300"
+              className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300 transition hover:text-emerald-300"
             >
               {showRepoMap ? (
                 <ChevronDown className="h-4 w-4" />
@@ -668,7 +718,7 @@ export default function HomePage() {
               {showRepoMap ? '收起' : '展开'} Repo Map 原文预览
             </button>
             {showRepoMap && (
-              <pre className="mt-3 max-h-96 overflow-auto rounded border border-slate-800 bg-[#0b0e14] p-4 font-mono text-xs leading-relaxed text-slate-300">
+              <pre className="mt-3 max-h-96 overflow-auto rounded-xl border border-white/[0.08] bg-[#090b0f] p-4 font-mono text-xs leading-relaxed text-slate-300">
                 {result.repoMap}
               </pre>
             )}

@@ -15,7 +15,7 @@
 
 ## 二、 P0：CodeGrill 推进阶段（目标 2~3 周完成 v1.0 上线）
 
-详细产品边界、架构、风控与验收标准见 [`PROJECT_PLAN.md`](./PROJECT_PLAN.md)。
+详细产品边界、架构、风控与验收标准见 [`PROJECT_PLAN.md`](./PROJECT_PLAN.md)；v1.0→v2.0 完整产品与工程深度打磨总计划见 [`docs/v1-polish-plan.md`](./docs/v1-polish-plan.md)。
 
 | 阶段 | 预计周期 | 核心目标 | 里程碑出口（Exit Gate） |
 |---|---|---|---|

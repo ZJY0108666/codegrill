@@ -39,9 +39,12 @@ async function main() {
   });
 
   try {
-    // 1. Health endpoint + x-request-id header + telemetry snapshot
+    // 1. Health endpoint + security headers + x-request-id + telemetry
     const healthRes = await waitForHealth();
     assert.equal(healthRes.status, 200, 'health should return 200');
+    assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(healthRes.headers.get('x-frame-options'), 'DENY');
+    assert.equal(healthRes.headers.get('x-powered-by'), null, 'x-powered-by must be disabled');
     const reqId = healthRes.headers.get('x-request-id');
     assert.ok(reqId && reqId.length >= 6, 'health should return x-request-id header');
     const healthBody = await healthRes.json();
@@ -50,7 +53,13 @@ async function main() {
     assert.equal(healthBody.llmMode, 'mock');
     assert.ok(healthBody.telemetry && typeof healthBody.telemetry.sessionsCreated === 'number');
 
-    // 2. SSRF allowlist rejection
+    // 2. Readiness probe
+    const readyRes = await fetch(`${BASE_URL}/api/health/ready`);
+    assert.equal(readyRes.status, 200, 'readiness probe must return 200');
+    const readyBody = await readyRes.json();
+    assert.equal(readyBody.ready, true);
+
+    // 3. SSRF allowlist rejection + unified error envelope
     const ssrfRes = await fetch(`${BASE_URL}/api/repos/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -63,17 +72,29 @@ async function main() {
     assert.equal(ssrfRes.status, 400, 'SSRF URL must return 400');
     const ssrfBody = await ssrfRes.json();
     assert.equal(ssrfBody.code, 'INVALID_REPO_URL');
+    assert.ok(ssrfBody.timestamp, 'error envelope must include timestamp');
+    assert.ok(ssrfBody.requestId, 'error envelope must include requestId');
 
-    // 3. History endpoint (empty without matching clientId)
+    // 4. Oversized payload DoS protection (>64kb)
+    const bigRes = await fetch(`${BASE_URL}/api/repos/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filler: 'x'.repeat(80_000) }),
+    });
+    assert.equal(bigRes.status, 413, 'payload >64kb must return 413');
+    const bigBody = await bigRes.json();
+    assert.equal(bigBody.code, 'PAYLOAD_TOO_LARGE');
+
+    // 5. History endpoint (empty without matching clientId)
     const listRes = await fetch(`${BASE_URL}/api/interviews`);
     assert.equal(listRes.status, 200, 'history list should return 200');
     assert.deepEqual(await listRes.json(), []);
 
-    // 4. Share endpoint for missing session
+    // 6. Share endpoint for missing session
     const shareRes = await fetch(`${BASE_URL}/api/share/nonexistent-id`);
     assert.equal(shareRes.status, 404, 'missing share report must return 404');
 
-    console.log('[smoke-e2e] All 4 HTTP/security/observability smoke checks passed.');
+    console.log('[smoke-e2e] All 6 enterprise HTTP/security/observability smoke checks passed.');
   } catch (err) {
     console.error('[smoke-e2e] Failed:', err instanceof Error ? err.message : String(err));
     if (stderrBuf) {

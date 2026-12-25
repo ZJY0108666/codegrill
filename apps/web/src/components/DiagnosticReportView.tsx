@@ -1,19 +1,70 @@
 'use client';
 
 import { useState } from 'react';
-import type { InterviewSessionState } from '@codegrill/shared';
-import { Check, Copy, Download, RotateCcw, ShieldAlert, Sparkles } from 'lucide-react';
+import type { DiagnosticReport, SharedTurnSummary } from '@codegrill/shared';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  Flame,
+  Gauge,
+  MessageSquareText,
+  RotateCcw,
+  Share2,
+  ShieldAlert,
+  Sparkles,
+} from 'lucide-react';
 
-interface DiagnosticReportViewProps {
-  session: InterviewSessionState;
-  onReset: () => void;
+export interface ReportViewData {
+  id: string;
+  owner: string;
+  repo: string;
+  commitSha: string;
+  maxTurns: number;
+  report?: DiagnosticReport;
+  reportMarkdown?: string;
+  turns: Array<
+    SharedTurnSummary & {
+      userAnswer?: string;
+    }
+  >;
 }
 
-export function DiagnosticReportView({ session, onReset }: DiagnosticReportViewProps) {
+interface DiagnosticReportViewProps {
+  session: ReportViewData;
+  onReset?: () => void;
+  readOnly?: boolean;
+}
+
+const DIMENSION_LABELS: Array<{ key: keyof NonNullable<DiagnosticReport['dimensions']>; label: string }> = [
+  { key: 'codeDepth', label: '代码理解深度' },
+  { key: 'edgeAndFault', label: '边界与容错' },
+  { key: 'concurrencyPerf', label: '并发与性能' },
+  { key: 'architecture', label: '架构权衡表达' },
+  { key: 'jdAlignment', label: 'JD 匹配度' },
+];
+
+export function DiagnosticReportView({
+  session,
+  onReset,
+  readOnly = false,
+}: DiagnosticReportViewProps) {
   const report = session.report;
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [starLang, setStarLang] = useState<'zh' | 'en'>('zh');
+  const [openTurns, setOpenTurns] = useState<Record<number, boolean>>({});
 
   if (!report) return null;
+
+  const hasEnglishStars = Boolean(
+    report.englishStarRewrites && report.englishStarRewrites.length > 0,
+  );
+  const activeStars =
+    starLang === 'en' && report.englishStarRewrites && report.englishStarRewrites.length > 0
+      ? report.englishStarRewrites
+      : report.starRewrites;
 
   const copyText = async (text: string, id: string) => {
     try {
@@ -23,6 +74,12 @@ export function DiagnosticReportView({ session, onReset }: DiagnosticReportViewP
     } catch {
       setCopiedId(null);
     }
+  };
+
+  const handleShare = () => {
+    if (typeof window === 'undefined') return;
+    const shareUrl = `${window.location.origin}/share/${session.id}`;
+    void copyText(shareUrl, 'share-url');
   };
 
   const handleDownload = () => {
@@ -41,7 +98,9 @@ export function DiagnosticReportView({ session, onReset }: DiagnosticReportViewP
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-800 bg-[#11161f] p-6">
         <div>
           <p className="font-mono text-xs text-emerald-400">
-            已完成 6 轮代码拷打 · {session.owner}/{session.repo}@{session.commitSha.slice(0, 7)}
+            已完成 {session.maxTurns} 轮代码拷打 · {session.owner}/{session.repo}@
+            {session.commitSha.slice(0, 7)}
+            {readOnly ? ' · 只读分享报告' : ''}
           </p>
           <h2 className="mt-1 text-2xl font-semibold text-slate-50">
             面试盲区诊断报告 ·{' '}
@@ -52,6 +111,20 @@ export function DiagnosticReportView({ session, onReset }: DiagnosticReportViewP
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={handleShare}
+              className="inline-flex items-center gap-1.5 rounded border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200 transition hover:border-sky-400"
+            >
+              {copiedId === 'share-url' ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" />
+              )}
+              {copiedId === 'share-url' ? '已复制分享链接' : '复制只读分享链接'}
+            </button>
+          )}
           {session.reportMarkdown && (
             <>
               <button
@@ -64,7 +137,7 @@ export function DiagnosticReportView({ session, onReset }: DiagnosticReportViewP
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
-                {copiedId === 'full-md' ? '已复制 Markdown' : '复制完整 Markdown'}
+                {copiedId === 'full-md' ? '已复制 Markdown' : '复制 Markdown'}
               </button>
               <button
                 type="button"
@@ -72,20 +145,52 @@ export function DiagnosticReportView({ session, onReset }: DiagnosticReportViewP
                 className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-emerald-500"
               >
                 <Download className="h-3.5 w-3.5" />
-                下载 .md 报告
+                下载 .md
               </button>
             </>
           )}
-          <button
-            type="button"
-            onClick={onReset}
-            className="inline-flex items-center gap-1.5 rounded border border-slate-700 px-3 py-2 text-xs text-slate-300 transition hover:text-white"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            开始新一轮
-          </button>
+          {onReset && !readOnly && (
+            <button
+              type="button"
+              onClick={onReset}
+              className="inline-flex items-center gap-1.5 rounded border border-slate-700 px-3 py-2 text-xs text-slate-300 transition hover:text-white"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              开始新一轮
+            </button>
+          )}
         </div>
       </div>
+
+      {report.dimensions && (
+        <section className="rounded-lg border border-slate-800 bg-[#11161f] p-6">
+          <h3 className="mb-4 flex items-center gap-2 text-base font-medium text-slate-100">
+            <Gauge className="h-4 w-4 text-emerald-400" />
+            五维能力评分
+          </h3>
+          <div className="grid gap-4 md:grid-cols-2">
+            {DIMENSION_LABELS.map((dim) => {
+              const value = report.dimensions?.[dim.key] ?? 0;
+              const barColor =
+                value >= 80 ? 'bg-emerald-500' : value >= 65 ? 'bg-sky-500' : 'bg-amber-500';
+              return (
+                <div key={dim.key} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300">{dim.label}</span>
+                    <span className="font-mono text-slate-100">{value} / 100</span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full rounded-full transition-all ${barColor}`}
+                      style={{ width: `${Math.max(4, Math.min(100, value))}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="rounded-lg border border-slate-800 bg-[#11161f] p-6">
         <h3 className="mb-3 text-base font-medium text-slate-100">亮点与优势</h3>
@@ -135,29 +240,58 @@ export function DiagnosticReportView({ session, onReset }: DiagnosticReportViewP
       </section>
 
       <section className="space-y-3">
-        <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
-          <Sparkles className="h-4 w-4 text-emerald-400" />
-          简历 STAR 改写建议（可直接粘贴）
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
+            <Sparkles className="h-4 w-4 text-emerald-400" />
+            简历 STAR 改写建议（可直接粘贴）
+          </h3>
+          {hasEnglishStars && (
+            <div className="inline-flex rounded border border-slate-700 bg-[#0b0e14] p-0.5 font-mono text-xs">
+              <button
+                type="button"
+                onClick={() => setStarLang('zh')}
+                className={`rounded px-2.5 py-1 transition ${
+                  starLang === 'zh'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                中文
+              </button>
+              <button
+                type="button"
+                onClick={() => setStarLang('en')}
+                className={`rounded px-2.5 py-1 transition ${
+                  starLang === 'en'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                English
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="grid gap-4">
-          {report.starRewrites.map((star, idx) => (
+          {activeStars.map((star, idx) => (
             <div
-              key={star.title}
+              key={`${starLang}-${star.title}`}
               className="rounded-lg border border-slate-800 bg-[#11161f] p-5"
             >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <h4 className="text-sm font-semibold text-slate-100">{star.title}</h4>
                 <button
                   type="button"
-                  onClick={() => void copyText(star.markdown, `star-${idx}`)}
+                  onClick={() => void copyText(star.markdown, `star-${starLang}-${idx}`)}
                   className="inline-flex items-center gap-1 rounded border border-slate-700 px-2.5 py-1 font-mono text-[11px] text-slate-300 hover:border-emerald-500/60"
                 >
-                  {copiedId === `star-${idx}` ? (
+                  {copiedId === `star-${starLang}-${idx}` ? (
                     <Check className="h-3 w-3 text-emerald-400" />
                   ) : (
                     <Copy className="h-3 w-3" />
                   )}
-                  {copiedId === `star-${idx}` ? '已复制' : '复制 STAR'}
+                  {copiedId === `star-${starLang}-${idx}` ? '已复制' : '复制 STAR'}
                 </button>
               </div>
               <dl className="grid gap-2 text-xs text-slate-300 md:grid-cols-2">
@@ -185,6 +319,84 @@ export function DiagnosticReportView({ session, onReset }: DiagnosticReportViewP
           ))}
         </div>
       </section>
+
+      {session.turns.length > 0 && (
+        <section className="space-y-3">
+          <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
+            <MessageSquareText className="h-4 w-4 text-sky-400" />
+            逐轮复盘对照
+          </h3>
+          <div className="space-y-2.5">
+            {session.turns.map((turn) => {
+              const isOpen = Boolean(openTurns[turn.turnIndex]);
+              return (
+                <div
+                  key={turn.turnIndex}
+                  className="rounded-lg border border-slate-800 bg-[#11161f] px-4 py-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenTurns((prev) => ({ ...prev, [turn.turnIndex]: !prev[turn.turnIndex] }))
+                    }
+                    className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                      {isOpen ? (
+                        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                      )}
+                      <span className="text-emerald-400">第 {turn.turnIndex} 轮</span>
+                      {turn.isFollowUp && (
+                        <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-300">
+                          <Flame className="h-2.5 w-2.5" />
+                          深挖
+                        </span>
+                      )}
+                      <span className="text-slate-400">
+                        {turn.evidence.filePath}:L{turn.evidence.startLine}-L{turn.evidence.endLine}
+                      </span>
+                    </div>
+                    {turn.evaluation && (
+                      <span className="font-mono text-xs text-slate-200">
+                        {turn.evaluation.depthScore} / 5
+                      </span>
+                    )}
+                  </button>
+
+                  {isOpen && (
+                    <div className="mt-3 space-y-2 border-t border-slate-800 pt-3 text-xs leading-relaxed text-slate-300">
+                      <p>
+                        <span className="font-mono text-slate-500">追问：</span>
+                        {turn.question}
+                      </p>
+                      {turn.userAnswer && (
+                        <p>
+                          <span className="font-mono text-slate-500">我的回答：</span>
+                          {turn.userAnswer}
+                        </p>
+                      )}
+                      {turn.evaluation && (
+                        <>
+                          <p className="text-amber-200/90">
+                            <span className="font-mono text-amber-400">漏点：</span>
+                            {turn.evaluation.gapSummary}
+                          </p>
+                          <p className="text-emerald-200/90">
+                            <span className="font-mono text-emerald-400">参考高分思路：</span>
+                            {turn.evaluation.referenceAnswerHint}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

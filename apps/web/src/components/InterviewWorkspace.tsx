@@ -47,6 +47,7 @@ export function InterviewWorkspace({
   const [expandedFeedback, setExpandedFeedback] = useState<Record<number, boolean>>({});
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number>(session.currentTurn);
+  const [mobileTab, setMobileTab] = useState<'chat' | 'code'>('chat');
 
   const inspectedTurn =
     session.turns.find((t) => t.turnIndex === selectedTurnIndex) ??
@@ -178,8 +179,33 @@ export function InterviewWorkspace({
         </button>
       </div>
 
+      <div className="flex rounded-lg border border-slate-800 bg-[#11161f] p-1 font-mono text-xs lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileTab('chat')}
+          className={`flex-1 rounded py-2 transition ${
+            mobileTab === 'chat' ? 'bg-emerald-600 text-white' : 'text-slate-400'
+          }`}
+        >
+          面试对话 ({session.currentTurn}/{session.maxTurns})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab('code')}
+          className={`flex-1 rounded py-2 transition ${
+            mobileTab === 'code' ? 'bg-emerald-600 text-white' : 'text-slate-400'
+          }`}
+        >
+          精准代码证据
+        </button>
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-12">
-        <div className="flex flex-col rounded-lg border border-slate-800 bg-[#11161f] lg:col-span-7">
+        <div
+          className={`flex-col rounded-lg border border-slate-800 bg-[#11161f] lg:col-span-7 lg:flex ${
+            mobileTab === 'chat' ? 'flex' : 'hidden'
+          }`}
+        >
           <div className="max-h-[560px] flex-1 space-y-5 overflow-y-auto p-5">
             {session.turns.map((turn) => {
               const evaluation = turn.evaluation ?? liveEvaluations[turn.turnIndex];
@@ -350,7 +376,11 @@ export function InterviewWorkspace({
           </form>
         </div>
 
-        <aside className="flex flex-col gap-4 lg:col-span-5">
+        <aside
+          className={`flex-col gap-4 lg:col-span-5 lg:flex ${
+            mobileTab === 'code' ? 'flex' : 'hidden'
+          }`}
+        >
           {inspectedTurn && (
             <CodeEvidencePanel turn={inspectedTurn} indexedFile={inspectedFile} />
           )}

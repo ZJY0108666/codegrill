@@ -11,11 +11,13 @@ import {
   Flame,
   Gauge,
   MessageSquareText,
+  Printer,
   RotateCcw,
   Share2,
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
+import { SEVERITY_LABELS } from '../lib/labels';
 
 export interface ReportViewData {
   id: string;
@@ -45,6 +47,112 @@ const DIMENSION_LABELS: Array<{ key: keyof NonNullable<DiagnosticReport['dimensi
   { key: 'architecture', label: '架构权衡表达' },
   { key: 'jdAlignment', label: 'JD 匹配度' },
 ];
+
+const RADAR_RINGS = [0.33, 0.66, 1];
+
+function FiveDimRadarChart({
+  dimensions,
+}: {
+  dimensions: NonNullable<DiagnosticReport['dimensions']>;
+}) {
+  const cx = 130;
+  const cy = 112;
+  const maxR = 72;
+  const labelR = 92;
+
+  const angleAt = (idx: number) => -Math.PI / 2 + (idx * 2 * Math.PI) / 5;
+  const pointAt = (idx: number, radius: number) => {
+    const a = angleAt(idx);
+    return {
+      x: cx + Math.cos(a) * radius,
+      y: cy + Math.sin(a) * radius,
+    };
+  };
+
+  const ringPoints = (ratio: number) =>
+    DIMENSION_LABELS.map((_, idx) => {
+      const p = pointAt(idx, maxR * ratio);
+      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+    }).join(' ');
+
+  const dataCoords = DIMENSION_LABELS.map((dim, idx) => {
+    const val = Math.max(0, Math.min(100, dimensions[dim.key] ?? 0));
+    return pointAt(idx, (val / 100) * maxR);
+  });
+
+  const dataPolygon = dataCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+  return (
+    <svg
+      viewBox="0 0 260 220"
+      className="mx-auto w-full max-w-[300px]"
+      role="img"
+      aria-label="五维能力评分雷达图"
+    >
+      {RADAR_RINGS.map((ratio) => (
+        <polygon
+          key={ratio}
+          points={ringPoints(ratio)}
+          fill="none"
+          stroke="rgba(148, 163, 184, 0.25)"
+          strokeWidth={1}
+        />
+      ))}
+
+      {DIMENSION_LABELS.map((dim, idx) => {
+        const edge = pointAt(idx, maxR);
+        return (
+          <line
+            key={`axis-${dim.key}`}
+            x1={cx}
+            y1={cy}
+            x2={edge.x}
+            y2={edge.y}
+            stroke="rgba(148, 163, 184, 0.2)"
+            strokeWidth={1}
+          />
+        );
+      })}
+
+      <polygon
+        points={dataPolygon}
+        fill="rgba(16, 185, 129, 0.22)"
+        stroke="#34d399"
+        strokeWidth={2}
+      />
+
+      {dataCoords.map((pt, idx) => (
+        <circle
+          key={`dot-${DIMENSION_LABELS[idx]?.key ?? idx}`}
+          cx={pt.x}
+          cy={pt.y}
+          r={3.5}
+          fill="#34d399"
+          stroke="#0b0e14"
+          strokeWidth={1.5}
+        />
+      ))}
+
+      {DIMENSION_LABELS.map((dim, idx) => {
+        const pos = pointAt(idx, labelR);
+        const anchor =
+          Math.abs(pos.x - cx) < 10 ? 'middle' : pos.x < cx ? 'end' : 'start';
+        return (
+          <text
+            key={`label-${dim.key}`}
+            x={pos.x}
+            y={pos.y}
+            textAnchor={anchor}
+            dominantBaseline="middle"
+            className="fill-slate-300 text-[10px]"
+          >
+            {dim.label}
+          </text>
+        );
+      })}
+    </svg>
+  );
+}
 
 export function DiagnosticReportView({
   session,
@@ -110,7 +218,7 @@ export function DiagnosticReportView({
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">{report.summary}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
           {!readOnly && (
             <button
               type="button"
@@ -125,6 +233,14 @@ export function DiagnosticReportView({
               {copiedId === 'share-url' ? '已复制分享链接' : '复制只读分享链接'}
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 transition hover:border-emerald-500/60"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            打印 / 导出 PDF
+          </button>
           {session.reportMarkdown && (
             <>
               <button
@@ -163,36 +279,39 @@ export function DiagnosticReportView({
       </div>
 
       {report.dimensions && (
-        <section className="rounded-lg border border-slate-800 bg-[#11161f] p-6">
+        <section className="report-card rounded-lg border border-slate-800 bg-[#11161f] p-6">
           <h3 className="mb-4 flex items-center gap-2 text-base font-medium text-slate-100">
             <Gauge className="h-4 w-4 text-emerald-400" />
             五维能力评分
           </h3>
-          <div className="grid gap-4 md:grid-cols-2">
-            {DIMENSION_LABELS.map((dim) => {
-              const value = report.dimensions?.[dim.key] ?? 0;
-              const barColor =
-                value >= 80 ? 'bg-emerald-500' : value >= 65 ? 'bg-sky-500' : 'bg-amber-500';
-              return (
-                <div key={dim.key} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-300">{dim.label}</span>
-                    <span className="font-mono text-slate-100">{value} / 100</span>
+          <div className="grid items-center gap-6 md:grid-cols-2">
+            <FiveDimRadarChart dimensions={report.dimensions} />
+            <div className="space-y-4">
+              {DIMENSION_LABELS.map((dim) => {
+                const value = report.dimensions?.[dim.key] ?? 0;
+                const barColor =
+                  value >= 80 ? 'bg-emerald-500' : value >= 65 ? 'bg-sky-500' : 'bg-amber-500';
+                return (
+                  <div key={dim.key} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-300">{dim.label}</span>
+                      <span className="font-mono text-slate-100">{value} / 100</span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full rounded-full transition-all ${barColor}`}
+                        style={{ width: `${Math.max(4, Math.min(100, value))}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className={`h-full rounded-full transition-all ${barColor}`}
-                      style={{ width: `${Math.max(4, Math.min(100, value))}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </section>
       )}
 
-      <section className="rounded-lg border border-slate-800 bg-[#11161f] p-6">
+      <section className="report-card rounded-lg border border-slate-800 bg-[#11161f] p-6">
         <h3 className="mb-3 text-base font-medium text-slate-100">亮点与优势</h3>
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-300">
           {report.strengths.map((item) => (
@@ -210,7 +329,7 @@ export function DiagnosticReportView({
           {report.blindSpots.map((spot) => (
             <div
               key={`${spot.title}-${spot.evidence.filePath}`}
-              className="rounded-lg border border-slate-800 bg-[#11161f] p-5"
+              className="report-card rounded-lg border border-slate-800 bg-[#11161f] p-5"
             >
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h4 className="text-sm font-semibold text-slate-100">{spot.title}</h4>
@@ -223,7 +342,7 @@ export function DiagnosticReportView({
                         : 'border-slate-600 bg-slate-800 text-slate-300'
                   }`}
                 >
-                  {spot.severity}
+                  {SEVERITY_LABELS[spot.severity]}
                 </span>
               </div>
               <p className="mb-2 rounded border border-slate-800 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-[11px] text-sky-300">
@@ -246,7 +365,7 @@ export function DiagnosticReportView({
             简历 STAR 改写建议（可直接粘贴）
           </h3>
           {hasEnglishStars && (
-            <div className="inline-flex rounded border border-slate-700 bg-[#0b0e14] p-0.5 font-mono text-xs">
+            <div className="inline-flex rounded border border-slate-700 bg-[#0b0e14] p-0.5 font-mono text-xs print:hidden">
               <button
                 type="button"
                 onClick={() => setStarLang('zh')}
@@ -277,14 +396,14 @@ export function DiagnosticReportView({
           {activeStars.map((star, idx) => (
             <div
               key={`${starLang}-${star.title}`}
-              className="rounded-lg border border-slate-800 bg-[#11161f] p-5"
+              className="report-card rounded-lg border border-slate-800 bg-[#11161f] p-5"
             >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <h4 className="text-sm font-semibold text-slate-100">{star.title}</h4>
                 <button
                   type="button"
                   onClick={() => void copyText(star.markdown, `star-${starLang}-${idx}`)}
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 px-2.5 py-1 font-mono text-[11px] text-slate-300 hover:border-emerald-500/60"
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 px-2.5 py-1 font-mono text-[11px] text-slate-300 hover:border-emerald-500/60 print:hidden"
                 >
                   {copiedId === `star-${starLang}-${idx}` ? (
                     <Check className="h-3 w-3 text-emerald-400" />
@@ -296,19 +415,27 @@ export function DiagnosticReportView({
               </div>
               <dl className="grid gap-2 text-xs text-slate-300 md:grid-cols-2">
                 <div>
-                  <dt className="font-mono text-slate-500">Situation</dt>
+                  <dt className="font-mono text-slate-500">
+                    {starLang === 'zh' ? '情境 (S)' : 'Situation'}
+                  </dt>
                   <dd className="mt-0.5 leading-relaxed">{star.situation}</dd>
                 </div>
                 <div>
-                  <dt className="font-mono text-slate-500">Task</dt>
+                  <dt className="font-mono text-slate-500">
+                    {starLang === 'zh' ? '任务 (T)' : 'Task'}
+                  </dt>
                   <dd className="mt-0.5 leading-relaxed">{star.task}</dd>
                 </div>
                 <div>
-                  <dt className="font-mono text-slate-500">Action</dt>
+                  <dt className="font-mono text-slate-500">
+                    {starLang === 'zh' ? '行动 (A)' : 'Action'}
+                  </dt>
                   <dd className="mt-0.5 leading-relaxed">{star.action}</dd>
                 </div>
                 <div>
-                  <dt className="font-mono text-slate-500">Result</dt>
+                  <dt className="font-mono text-slate-500">
+                    {starLang === 'zh' ? '结果 (R)' : 'Result'}
+                  </dt>
                   <dd className="mt-0.5 leading-relaxed">{star.result}</dd>
                 </div>
               </dl>

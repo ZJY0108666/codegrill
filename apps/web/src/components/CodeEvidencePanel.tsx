@@ -49,6 +49,20 @@ const KEYWORD_SET = new Set([
   'undefined',
   'nil',
   'None',
+  'fn',
+  'pub',
+  'impl',
+  'trait',
+  'enum',
+  'match',
+  'use',
+  'mod',
+  'mut',
+  'crate',
+  'self',
+  'Self',
+  'where',
+  'unsafe',
 ]);
 
 function renderHighlightedLine(line: string): React.ReactNode {
@@ -133,7 +147,7 @@ export function CodeEvidencePanel({ turn, indexedFile }: CodeEvidencePanelProps)
           )}
         </div>
         <p className="text-slate-300">
-          symbol: <span className="text-sky-300">{turn.evidence.symbolName}</span>{' '}
+          定位符号：<span className="text-sky-300">{turn.evidence.symbolName}</span>{' '}
           <span className="text-slate-500">
             [L{highlightStart}-L{highlightEnd}]
           </span>

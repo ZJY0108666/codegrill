@@ -51,6 +51,7 @@ const BASE_SESSION: InterviewSessionState = {
         previewSnippet: 'export function startServer() {}',
       },
     ],
+    importHubs: [],
     repoMap: '# Repo Map',
     estimatedRepoMapTokens: 10,
     cached: false,

@@ -2,10 +2,12 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpException,
   Param,
   Post,
+  Query,
   Res,
   UseGuards,
 } from '@nestjs/common';
@@ -14,11 +16,15 @@ import {
   ErrorCode,
   type ApiErrorPayload,
   type InterviewSessionState,
+  type InterviewSessionSummary,
   type SseInterviewEvent,
+  type SseJobEvent,
 } from '@codegrill/shared';
 import { RateLimitGuard } from '../rate-limit/rate-limit.guard';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
+import { InterviewJobService } from './interview-job.service';
 import { InterviewService } from './interview.service';
+import { hashClientId } from './session-store.service';
 
 function toHttpException(error: unknown): HttpException {
   if (error instanceof RepoAnalyzerError) {
@@ -36,7 +42,7 @@ function toHttpException(error: unknown): HttpException {
   return new HttpException(fallback, 500);
 }
 
-function writeSseEvent(res: Response, event: SseInterviewEvent): void {
+function writeSseEvent(res: Response, event: SseInterviewEvent | SseJobEvent): void {
   res.write(`data: ${JSON.stringify(event)}\n\n`);
 }
 
@@ -50,23 +56,72 @@ function splitIntoChunks(text: string, size = 10): string[] {
 
 @Controller('interviews')
 export class InterviewController {
-  constructor(private readonly interviewService: InterviewService) {}
+  constructor(
+    private readonly interviewService: InterviewService,
+    private readonly jobService: InterviewJobService,
+  ) {}
+
+  @Get()
+  async list(
+    @Headers('x-codegrill-client-id') clientId?: string,
+    @Query('repo') repo?: string,
+  ): Promise<InterviewSessionSummary[]> {
+    const clientHash = hashClientId(clientId);
+    if (!clientHash) return [];
+    return this.interviewService.listSessions(clientHash, repo);
+  }
+
+  @Post('jobs')
+  @UseGuards(RateLimitGuard)
+  @HttpCode(202)
+  createJob(
+    @Body() body: unknown,
+    @Headers('x-codegrill-client-id') clientId?: string,
+  ): { jobId: string } {
+    return this.jobService.startJob(body, hashClientId(clientId));
+  }
+
+  @Get('jobs/:jobId/stream')
+  streamJob(@Param('jobId') jobId: string, @Res() res: Response): void {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const found = this.jobService.subscribe(
+      jobId,
+      (evt) => writeSseEvent(res, evt),
+      () => res.end(),
+    );
+
+    if (!found) {
+      writeSseEvent(res, {
+        type: 'job_error',
+        code: ErrorCode.INVALID_REPO_URL,
+        message: '解析任务不存在或已过期，请重新发起。',
+      });
+      res.end();
+    }
+  }
 
   @Post()
   @UseGuards(RateLimitGuard)
   @HttpCode(201)
-  async create(@Body() body: unknown): Promise<InterviewSessionState> {
+  async create(
+    @Body() body: unknown,
+    @Headers('x-codegrill-client-id') clientId?: string,
+  ): Promise<InterviewSessionState> {
     try {
-      return await this.interviewService.createSession(body);
+      return await this.interviewService.createSession(body, hashClientId(clientId));
     } catch (error) {
       throw toHttpException(error);
     }
   }
 
   @Get(':id')
-  getOne(@Param('id') id: string): InterviewSessionState {
+  async getOne(@Param('id') id: string): Promise<InterviewSessionState> {
     try {
-      return this.interviewService.getSession(id);
+      return await this.interviewService.getSession(id);
     } catch (error) {
       throw toHttpException(error);
     }
@@ -136,13 +191,13 @@ export class InterviewController {
   }
 
   @Get(':id/report.md')
-  getReportMarkdown(@Param('id') id: string, @Res() res: Response): void {
+  async getReportMarkdown(@Param('id') id: string, @Res() res: Response): Promise<void> {
     try {
-      const session = this.interviewService.getSession(id);
+      const session = await this.interviewService.getSession(id);
       if (!session.reportMarkdown) {
         throw new RepoAnalyzerError(
           ErrorCode.INTERNAL_ERROR,
-          '诊断报告尚未生成，请先完成全部 6 轮追问。',
+          '诊断报告尚未生成，请先完成全部追问。',
           409,
         );
       }

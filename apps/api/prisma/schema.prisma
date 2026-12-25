@@ -30,6 +30,7 @@ model RepoSnapshot {
   languageSummary Json
   repoMap         String
   indexedFiles    Json
+  importHubsJson  Json?
   expiresAt       DateTime
   createdAt       DateTime           @default(now())
   sessions        InterviewSession[]
@@ -39,14 +40,23 @@ model RepoSnapshot {
 }
 
 model InterviewSession {
-  id                    String            @id @default(cuid())
-  repoSnapshotId        String
-  repoSnapshot          RepoSnapshot      @relation(fields: [repoSnapshotId], references: [id], onDelete: Cascade)
+  id                    String            @id
+  repoSnapshotId        String?
+  repoSnapshot          RepoSnapshot?     @relation(fields: [repoSnapshotId], references: [id], onDelete: SetNull)
+  clientIdHash          String?
+  owner                 String
+  repo                  String
+  commitSha             String
   targetRole            TargetRole
+  strictness            String            @default("standard")
+  focusNote             String            @default("")
   jdText                String
-  status                SessionStatus     @default(PENDING_PARSE)
-  currentTurn           Int               @default(0)
+  status                SessionStatus     @default(INTERVIEWING)
+  currentTurn           Int               @default(1)
   maxTurns              Int               @default(6)
+  overallScore          Int?
+  llmMode               String            @default("mock")
+  stateJson             Json
   clientFingerprintHash String?
   tokenUsed             Int               @default(0)
   errorCode             String?
@@ -55,21 +65,27 @@ model InterviewSession {
   turns                 InterviewTurn[]
   report                DiagnosticReport?
 
+  @@index([clientIdHash, createdAt])
+  @@index([owner, repo, createdAt])
   @@index([status, createdAt])
 }
 
 model InterviewTurn {
-  id                 String           @id @default(cuid())
-  sessionId          String
-  session            InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  turnIndex          Int
-  evidenceJson       Json
-  questionText       String
-  intentText         String
-  userAnswer         String?
-  turnEvaluationJson Json?
-  createdAt          DateTime         @default(now())
-  answeredAt         DateTime?
+  id                  String           @id @default(cuid())
+  sessionId           String
+  session             InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  turnIndex           Int
+  evidenceJson        Json
+  questionText        String
+  intentText          String
+  userAnswer          String?
+  depthScore          Int?
+  gapSummary          String?
+  nextAction          String?
+  referenceAnswerHint String?
+  turnEvaluationJson  Json?
+  createdAt           DateTime         @default(now())
+  answeredAt          DateTime?
 
   @@unique([sessionId, turnIndex])
 }

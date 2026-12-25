@@ -4,6 +4,7 @@ import {
   ErrorCode,
   parsePublicGitHubUrl,
   type IndexedFile,
+  type InterviewJobStage,
   type ManifestSummary,
   type RepoAnalysisResult,
 } from '@codegrill/shared';
@@ -11,8 +12,16 @@ import { buildPreviewSnippet, buildRepoMap, extractSymbols } from './ast-extract
 import { filterTreeFiles } from './file-filter';
 import { scoreAndSelectFiles } from './file-scorer';
 import { GitHubClientService } from './github-client.service';
+import { buildImportGraph } from './import-graph';
 import { RepoAnalyzerError } from './repo-analyzer.errors';
 import { RepoCacheService } from './repo-cache.service';
+
+export interface AnalyzeProgressEvent {
+  stage: InterviewJobStage;
+  message: string;
+  elapsedMs: number;
+  stats?: Record<string, number | string>;
+}
 
 const CACHE_TTL_SECONDS = 86_400; // 24 hours
 const TOP_FILES_LIMIT = 12;
@@ -73,7 +82,19 @@ export class RepoAnalyzerService {
     private readonly cache: RepoCacheService,
   ) {}
 
-  async analyze(rawInput: unknown): Promise<RepoAnalysisResult> {
+  async analyze(
+    rawInput: unknown,
+    onProgress?: (evt: AnalyzeProgressEvent) => void,
+  ): Promise<RepoAnalysisResult> {
+    const startTime = Date.now();
+    const emit = (
+      stage: InterviewJobStage,
+      message: string,
+      stats?: Record<string, number | string>,
+    ) => {
+      onProgress?.({ stage, message, elapsedMs: Date.now() - startTime, stats });
+    };
+
     const parsed = AnalyzeRepoRequestSchema.safeParse(rawInput);
     if (!parsed.success) {
       const message = parsed.error.issues[0]?.message ?? '请求参数不合法。';
@@ -81,6 +102,7 @@ export class RepoAnalyzerService {
     }
 
     const { owner, repo, normalizedUrl } = parsePublicGitHubUrl(parsed.data.repoUrl);
+    emit('metadata_gate', `正在核验 ${owner}/${repo} 公开仓库元信息与体积门禁…`);
     const metadata = await this.githubClient.getRepoMetadata(owner, repo);
     const commitSha = await this.githubClient.getDefaultBranchSha(
       owner,
@@ -91,20 +113,36 @@ export class RepoAnalyzerService {
     const cacheKey = `codegrill:repo:${owner}/${repo}@${commitSha}:${parsed.data.targetRole}`;
     const cached = await this.cache.get<RepoAnalysisResult>(cacheKey);
     if (cached) {
+      emit('extracting_ast', `命中缓存 ${commitSha.slice(0, 7)}，跳过重复拉取`, {
+        cached: 'true',
+        coreFiles: cached.indexedFiles.length,
+      });
       return {
         ...cached,
+        importHubs: cached.importHubs ?? [],
         cached: true,
       };
     }
 
+    emit('fetching_tree', `正在拉取 ${metadata.defaultBranch}@${commitSha.slice(0, 7)} 文件树…`);
     const treeEntries = await this.githubClient.getRecursiveTree(owner, repo, commitSha);
+
     const filtered = filterTreeFiles(treeEntries);
+    emit('filtering_noise', '已完成噪音目录、锁文件与二进制资源过滤', {
+      totalFiles: treeEntries.length,
+      filteredFiles: filtered.filteredCount,
+    });
+
     const selectedFiles = scoreAndSelectFiles(
       filtered.sourceFiles,
       parsed.data.jdText,
       parsed.data.targetRole,
       TOP_FILES_LIMIT,
     );
+
+    emit('scoring_and_graph', `正在并发读取 Top ${selectedFiles.length} 源码并构建 Import Graph…`, {
+      selected: selectedFiles.length,
+    });
 
     const [readmeContent, manifests, indexedFileCandidates] = await Promise.all([
       filtered.readmeFile
@@ -135,7 +173,7 @@ export class RepoAnalyzerService {
           sizeBytes: file.sizeBytes,
           lineCount,
           score: file.score,
-          scoreReasons: file.scoreReasons,
+          scoreReasons: [...file.scoreReasons],
           symbols,
           previewSnippet: buildPreviewSnippet(text),
           fullContent: text,
@@ -146,9 +184,33 @@ export class RepoAnalyzerService {
     const validManifests: ManifestSummary[] = manifests.filter(
       (item): item is NonNullable<typeof item> => item !== null,
     );
-    const indexedFiles: IndexedFile[] = indexedFileCandidates.filter(
+    const rawIndexedFiles: IndexedFile[] = indexedFileCandidates.filter(
       (item): item is NonNullable<typeof item> => item !== null,
     );
+
+    const importGraph = buildImportGraph(
+      rawIndexedFiles.map((file) => ({
+        path: file.path,
+        language: file.language,
+        content: file.fullContent ?? file.previewSnippet,
+      })),
+    );
+
+    const indexedFiles: IndexedFile[] = rawIndexedFiles
+      .map((file) => {
+        const inDeg = importGraph.inDegreeByPath[file.path] ?? 0;
+        if (inDeg > 0) {
+          return {
+            ...file,
+            score: Number((file.score + inDeg * 1.5).toFixed(2)),
+            scoreReasons: [...file.scoreReasons, `hub:in=${inDeg}`],
+          };
+        }
+        return file;
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const totalSymbols = indexedFiles.reduce((sum, f) => sum + f.symbols.length, 0);
     const readmeExcerpt = (readmeContent ?? '').trim().slice(0, 800);
 
     const { repoMap, estimatedTokens } = buildRepoMap({
@@ -159,6 +221,11 @@ export class RepoAnalyzerService {
       manifests: validManifests,
       readmeExcerpt,
       indexedFiles,
+    });
+
+    emit('extracting_ast', `AST 骨架提取完成（${totalSymbols} 个符号，Repo Map ${estimatedTokens} tokens）`, {
+      symbols: totalSymbols,
+      repoMapTokens: estimatedTokens,
     });
 
     const result: RepoAnalysisResult = {
@@ -174,6 +241,7 @@ export class RepoAnalyzerService {
       manifests: validManifests,
       readmeExcerpt,
       indexedFiles,
+      importHubs: importGraph.hubs.slice(0, 5),
       repoMap,
       estimatedRepoMapTokens: estimatedTokens,
       cached: false,

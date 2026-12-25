@@ -17,7 +17,10 @@ import {
   type TurnEvaluation,
 } from '@codegrill/shared';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
-import { RepoAnalyzerService } from '../repo-analyzer/repo-analyzer.service';
+import {
+  RepoAnalyzerService,
+  type AnalyzeProgressEvent,
+} from '../repo-analyzer/repo-analyzer.service';
 import {
   buildCodeSlice,
   countConsecutiveSameFileTurns,
@@ -83,14 +86,24 @@ export class InterviewService {
     };
   }
 
-  async createSession(rawInput: unknown): Promise<InterviewSessionState> {
+  async createSession(
+    rawInput: unknown,
+    clientIdHash: string | null = null,
+    onProgress?: (evt: AnalyzeProgressEvent) => void,
+  ): Promise<InterviewSessionState> {
+    const startTime = Date.now();
     const parsed = CreateInterviewRequestSchema.safeParse(rawInput);
     if (!parsed.success) {
       const message = parsed.error.issues[0]?.message ?? '创建面试请求参数不合法。';
       throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, message, 400);
     }
 
-    const analysis = await this.repoAnalyzer.analyze(parsed.data);
+    const analysis = await this.repoAnalyzer.analyze(parsed.data, onProgress);
+    onProgress?.({
+      stage: 'generating_first_turn',
+      message: '正在基于核心代码生成第 1 轮追问并强校验行号…',
+      elapsedMs: Date.now() - startTime,
+    });
     const now = new Date().toISOString();
     const session: InterviewSessionState = {
       id: crypto.randomUUID(),
@@ -119,11 +132,15 @@ export class InterviewService {
     session.tokenUsed += tokensUsed;
     session.updatedAt = new Date().toISOString();
 
-    return this.sessionStore.create(session);
+    return this.sessionStore.create(session, clientIdHash);
   }
 
-  getSession(id: string): InterviewSessionState {
-    const session = this.sessionStore.get(id);
+  async listSessions(clientIdHash: string, repoFilter?: string) {
+    return this.sessionStore.listByClient(clientIdHash, repoFilter);
+  }
+
+  async getSession(id: string): Promise<InterviewSessionState> {
+    const session = await this.sessionStore.get(id);
     if (!session) {
       throw new RepoAnalyzerError(
         ErrorCode.INVALID_REPO_URL,
@@ -143,7 +160,7 @@ export class InterviewService {
     rawBody: unknown,
     onEvent?: (evt: SseInterviewEvent) => void,
   ): Promise<InterviewSessionState> {
-    const session = this.getSession(id);
+    const session = await this.getSession(id);
     if (session.status !== 'INTERVIEWING') {
       throw new RepoAnalyzerError(
         ErrorCode.INTERNAL_ERROR,

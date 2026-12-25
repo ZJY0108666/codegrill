@@ -46,6 +46,7 @@ const MOCK_ANALYSIS: RepoAnalysisResult = {
       previewSnippet: 'export function getCache(key: string) {\n  return key;\n}',
     },
   ],
+  importHubs: [],
   repoMap: '# Repo Map: vercel/swr@abcdef1',
   estimatedRepoMapTokens: 120,
   cached: false,

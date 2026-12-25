@@ -115,4 +115,22 @@ describe('RepoAnalyzerService', () => {
       httpStatus: 429,
     });
   });
+
+  it('rejects doc-only or empty repos with 422 UNSUPPORTED_REPO', async () => {
+    const githubEmpty = createMockGitHubClient();
+    vi.mocked(githubEmpty.getRecursiveTree).mockResolvedValueOnce([
+      { path: 'README.md', type: 'blob', size: 300, sha: 'r1' },
+    ]);
+    const service = new RepoAnalyzerService(githubEmpty, new RepoCacheService());
+    await expect(
+      service.analyze({
+        repoUrl: 'https://github.com/org/docs-only',
+        jdText: '负责前端开发与工程化架构设计，熟悉 TypeScript。',
+        targetRole: 'frontend',
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.UNSUPPORTED_REPO,
+      httpStatus: 422,
+    });
+  });
 });

@@ -188,6 +188,14 @@ export class RepoAnalyzerService {
       (item): item is NonNullable<typeof item> => item !== null,
     );
 
+    if (rawIndexedFiles.length === 0) {
+      throw new RepoAnalyzerError(
+        ErrorCode.UNSUPPORTED_REPO,
+        '该仓库未检测到可解析的源码文件（支持 TS/JS/Python/Go/Java/Rust），请更换包含源码的公开仓库。',
+        422,
+      );
+    }
+
     const importGraph = buildImportGraph(
       rawIndexedFiles.map((file) => ({
         path: file.path,

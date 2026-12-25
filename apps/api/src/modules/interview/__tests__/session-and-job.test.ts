@@ -122,7 +122,7 @@ describe('InterviewJobService', () => {
 
     const received: SseJobEvent[] = [];
     let finished = false;
-    const found = jobService.subscribe(
+    const sub = jobService.subscribe(
       jobId,
       (evt) => received.push(evt),
       () => {
@@ -130,7 +130,9 @@ describe('InterviewJobService', () => {
       },
     );
 
-    expect(found).toBe(true);
+    expect(sub.found).toBe(true);
+    expect(typeof sub.unsubscribe).toBe('function');
+    sub.unsubscribe();
     expect(finished).toBe(true);
     expect(received.some((e) => e.type === 'job_stage' && e.stage === 'metadata_gate')).toBe(true);
     expect(received.some((e) => e.type === 'job_completed' && e.sessionId === 'job-sess-1')).toBe(

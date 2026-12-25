@@ -12,6 +12,7 @@ describe('HealthController', () => {
     expect(res.version).toBe('1.0.0');
     expect(res.telemetry.sessionsCreated).toBe(0);
     expect(Number.isNaN(Date.parse(res.timestamp))).toBe(false);
+    expect(controller.ready().ready).toBe(true);
   });
 });
 

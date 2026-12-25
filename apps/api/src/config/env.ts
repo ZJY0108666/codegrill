@@ -8,6 +8,7 @@ const optionalNonEmpty = z.preprocess(
 export const ApiEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().min(1).max(65_535).default(3001),
+  CORS_ORIGINS: optionalNonEmpty,
   DATABASE_URL: optionalNonEmpty,
   REDIS_URL: optionalNonEmpty,
   GITHUB_TOKEN: optionalNonEmpty,

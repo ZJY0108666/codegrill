@@ -214,4 +214,51 @@ describe('InterviewService', () => {
     expect(shared.report.englishStarRewrites?.length).toBeGreaterThanOrEqual(2);
     expect('jdText' in shared).toBe(false);
   });
+
+  it('rejects overlapping concurrent submissions on the same session with 409 SESSION_BUSY', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    vi.spyOn(llm, 'generateJson').mockImplementation(async () => {
+      await gate;
+      return {
+        rawJson: JSON.stringify({
+          turnIndex: 2,
+          question: '请继续展开 src/cache.ts 的 getCache 边界处理。',
+          intent: '边界考察',
+          evidence: { filePath: 'src/cache.ts', symbolName: 'getCache', startLine: 10, endLine: 45 },
+        }),
+        tokensUsed: 100,
+      };
+    });
+
+    const firstPromise = service.submitAnswer(session.id, {
+      answer: '第一次提交：通过 Map 存储并定期过期清理。',
+    });
+
+    await expect(
+      service.submitAnswer(session.id, {
+        answer: '并发重复提交：应当被会话锁拦截并返回 409。',
+      }),
+    ).rejects.toMatchObject({
+      httpStatus: 409,
+    });
+
+    releaseFirst();
+    await firstPromise;
+  });
 });

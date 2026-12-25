@@ -8,10 +8,11 @@ import {
   Param,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import {
   ErrorCode,
   type ApiErrorPayload,
@@ -43,6 +44,7 @@ function toHttpException(error: unknown): HttpException {
 }
 
 function writeSseEvent(res: Response, event: SseInterviewEvent | SseJobEvent): void {
+  if (res.writableEnded || res.destroyed) return;
   res.write(`data: ${JSON.stringify(event)}\n\n`);
 }
 
@@ -82,26 +84,35 @@ export class InterviewController {
   }
 
   @Get('jobs/:jobId/stream')
-  streamJob(@Param('jobId') jobId: string, @Res() res: Response): void {
+  streamJob(@Param('jobId') jobId: string, @Req() req: Request, @Res() res: Response): void {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
-    const found = this.jobService.subscribe(
+    const sub = this.jobService.subscribe(
       jobId,
       (evt) => writeSseEvent(res, evt),
-      () => res.end(),
+      () => {
+        if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+      },
     );
 
-    if (!found) {
+    if (!sub.found) {
       writeSseEvent(res, {
         type: 'job_error',
-        code: ErrorCode.INVALID_REPO_URL,
+        code: ErrorCode.NOT_FOUND,
         message: '解析任务不存在或已过期，请重新发起。',
       });
       res.end();
+      return;
     }
+
+    req.on('close', () => {
+      sub.unsubscribe();
+    });
   }
 
   @Post()

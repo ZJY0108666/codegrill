@@ -55,6 +55,8 @@ function extractJsonObject(raw: string): unknown {
 
 @Injectable()
 export class InterviewService {
+  private readonly activeSessionLocks = new Set<string>();
+
   constructor(
     private readonly repoAnalyzer: RepoAnalyzerService,
     private readonly llmClient: LlmClientService,
@@ -194,6 +196,27 @@ export class InterviewService {
   }
 
   async submitAnswerWithProgress(
+    id: string,
+    rawBody: unknown,
+    onEvent?: (evt: SseInterviewEvent) => void,
+  ): Promise<InterviewSessionState> {
+    if (this.activeSessionLocks.has(id)) {
+      throw new RepoAnalyzerError(
+        ErrorCode.SESSION_BUSY,
+        '上一轮回答正在处理中，请稍候片刻再提交。',
+        409,
+      );
+    }
+
+    this.activeSessionLocks.add(id);
+    try {
+      return await this.processAnswerSubmission(id, rawBody, onEvent);
+    } finally {
+      this.activeSessionLocks.delete(id);
+    }
+  }
+
+  private async processAnswerSubmission(
     id: string,
     rawBody: unknown,
     onEvent?: (evt: SseInterviewEvent) => void,

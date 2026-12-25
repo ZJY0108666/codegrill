@@ -15,6 +15,12 @@ export interface HealthCheckResponse {
   telemetry: TelemetrySnapshot;
 }
 
+export interface ReadinessResponse {
+  ready: true;
+  service: 'codegrill-api';
+  timestamp: string;
+}
+
 @Controller('health')
 export class HealthController {
   constructor(private readonly telemetry: TelemetryService) {}
@@ -31,6 +37,15 @@ export class HealthController {
       uptimeSeconds: snapshot.uptimeSeconds,
       timestamp: new Date().toISOString(),
       telemetry: snapshot,
+    };
+  }
+
+  @Get('ready')
+  ready(): ReadinessResponse {
+    return {
+      ready: true,
+      service: 'codegrill-api',
+      timestamp: new Date().toISOString(),
     };
   }
 }

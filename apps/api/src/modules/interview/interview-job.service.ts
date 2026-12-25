@@ -111,10 +111,11 @@ export class InterviewJobService {
     jobId: string,
     listener: (evt: SseJobEvent) => void,
     onDone: () => void,
-  ): boolean {
+  ): { found: boolean; unsubscribe: () => void } {
+    const noop = () => undefined;
     const job = this.jobs.get(jobId);
     if (!job || Date.now() > job.expiresAt) {
-      return false;
+      return { found: false, unsubscribe: noop };
     }
 
     for (const pastEvent of job.events) {
@@ -123,7 +124,7 @@ export class InterviewJobService {
 
     if (job.done) {
       onDone();
-      return true;
+      return { found: true, unsubscribe: noop };
     }
 
     const wrapped = (evt: SseJobEvent) => {
@@ -133,6 +134,11 @@ export class InterviewJobService {
       }
     };
     job.subscribers.add(wrapped);
-    return true;
+    return {
+      found: true,
+      unsubscribe: () => {
+        job.subscribers.delete(wrapped);
+      },
+    };
   }
 }

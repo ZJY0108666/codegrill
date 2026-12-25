@@ -6,18 +6,20 @@
 
 输入目标岗位 JD 与公开 GitHub 仓库链接，静态解析仓库结构、依赖清单与 AST 骨架，针对你代码里的真实实现进行 6 轮流式追问拷打，并输出《面试盲区诊断 + 简历 STAR 改写建议》。
 
-> **当前状态**：`v1.0 Complete`（Phase 0–3 + Sprint 1–3 全部完成，已完成真实 GitHub + DeepSeek 端到端实测）。
+> **当前状态**：`v1.0 Engineering Complete`（Phase 0–3 + Sprint 1–4 工程全部完成，已通过 **JavaScript / TypeScript / Go** 三语言真实 GitHub + DeepSeek 端到端实测与自动化 HTTP E2E 冒烟）。
 
 ## 真实端到端基准实测（2026-12-25）
 
-通过 `node scripts/eval-benchmark.mjs --mode=live --repo=expressjs/express` 实测（`LLM_FAST_MODEL=deepseek-flash` / `LLM_STRONG_MODEL=deepseek-v4-pro`）：
+通过 `node scripts/eval-benchmark.mjs --mode=live --repo=<owner/repo>` 实测（`LLM_FAST_MODEL=deepseek-flash` / `LLM_STRONG_MODEL=deepseek-v4-pro`）：
 
-| Mode | Repo | Parse+T1 (ms) | T2+Eval (ms) | Files (raw→filtered) | RepoMap Tokens | Hubs Top1 | T1 Evidence OK | Eval | Follow-Up | Total Tokens |
+| Language / Mode | Repo | Parse+T1 (ms) | T2+Eval (ms) | Files (raw→filtered) | RepoMap Tokens | Hubs Top1 | T1 Evidence OK | Eval | Follow-Up | Total Tokens |
 |---|---|---:|---:|---|---:|---|---|---|---|---:|
-| offline | acme/bench | 4,157 | — | 5→5 | 127 | `src/core/cache.ts` | `true` | — | `true` | 0 |
-| live (`deepseek-flash` + `deepseek-v4-pro`) | `expressjs/express` | 41,144 | 14,762 | 216→144 | 808 | `lib/utils.js` | `true` | `1/5` | `true` | 7,138 |
+| offline | `acme/bench` | 4,157 | — | 5→5 | 127 | `src/core/cache.ts` | `true` | — | `true` | 0 |
+| JavaScript (live) | `expressjs/express` | 41,144 | 14,762 | 216→144 | 808 | `lib/utils.js` | `true` | `1/5` | `true` | 7,138 |
+| TypeScript (live) | `vercel/swr` | 28,954 | 28,644 | 346→295 | 2,103 | `src/_internal/types.ts` | `true` | `2/5` | `true` | 11,393 |
+| Go (live) | `gin-gonic/gin` | 20,388 | 14,117 | 134→105 | 3,896 | `codec/json/api.go` | `true` | `1/5` | `true` | 12,864 |
 
-> 实测亮点：Import Graph 准确锁定 Express 架构枢纽 `lib/utils.js`，首轮证据定位 `lib/application.js::tryRender [L625-L631]` 校验通过；面对敷衍回答时，自适应评估器给出 `1/5` 并触发连环深挖追问，直接指出回答与真实源码实现的偏差。
+> 实测结论：**3/3 跨语言真实仓库首轮代码证据校验通过率 100%**，Repo Map 全部控制在 `≤ 4,000 tokens` 硬上限内；面对敷衍回答时，均触发 `follow_up` 连环深挖并准确指出真实源码位置（如 Express `lib/application.js::tryRender`、SWR `withMiddleware`、Gin `tree.go::addRoute` 的通配符冲突检测）。
 
 ## 核心特性
 
@@ -57,9 +59,10 @@ cp .env.example .env
 # 2. 安装依赖
 pnpm install
 
-# 3. 运行全套构建与质量门禁
+# 3. 运行全套构建、质量门禁与自动化 HTTP E2E 冒烟
 pnpm build
 pnpm verify
+pnpm smoke:e2e
 
 # 4. 分别启动后端（3001）与前端（3000）
 pnpm dev:api

@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import {
@@ -15,6 +16,7 @@ import {
   type InterviewSessionState,
   type SseInterviewEvent,
 } from '@codegrill/shared';
+import { RateLimitGuard } from '../rate-limit/rate-limit.guard';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
 import { InterviewService } from './interview.service';
 
@@ -51,6 +53,7 @@ export class InterviewController {
   constructor(private readonly interviewService: InterviewService) {}
 
   @Post()
+  @UseGuards(RateLimitGuard)
   @HttpCode(201)
   async create(@Body() body: unknown): Promise<InterviewSessionState> {
     try {

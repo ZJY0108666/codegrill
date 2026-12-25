@@ -261,4 +261,39 @@ describe('InterviewService', () => {
     releaseFirst();
     await firstPromise;
   });
+
+  it('falls back from strong model to fast model on retry and strips markdown JSON fences', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    const genSpy = vi
+      .spyOn(llm, 'generateJson')
+      .mockRejectedValueOnce(new Error('strong model timeout'))
+      .mockResolvedValueOnce({
+        rawJson: [
+          '```json',
+          JSON.stringify({
+            turnIndex: 1,
+            question: '请说明 src/cache.ts 中 getCache 的并发去重策略。',
+            intent: '并发去重',
+            evidence: { filePath: 'src/cache.ts', symbolName: 'getCache', startLine: 10, endLine: 45 },
+          }),
+          '```',
+        ].join('\n'),
+        tokensUsed: 220,
+      });
+
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+    });
+
+    expect(genSpy).toHaveBeenCalledTimes(2);
+    expect(genSpy.mock.calls[0]?.[1]).toBe('strong');
+    expect(genSpy.mock.calls[1]?.[1]).toBe('fast');
+    expect(session.tokenUsed).toBe(220);
+    expect(session.turns[0]?.evidence.symbolName).toBe('getCache');
+  });
 });

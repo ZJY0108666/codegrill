@@ -39,15 +39,21 @@ import {
 } from './prompt-builder';
 import { SessionStoreService } from './session-store.service';
 
-function extractJsonObject(raw: string): unknown {
+function stripMarkdownCodeFence(raw: string): string {
   const trimmed = raw.trim();
+  const match = /^```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```$/i.exec(trimmed);
+  return match?.[1]?.trim() ?? trimmed;
+}
+
+function extractJsonObject(raw: string): unknown {
+  const cleaned = stripMarkdownCodeFence(raw);
   try {
-    return JSON.parse(trimmed);
+    return JSON.parse(cleaned);
   } catch {
-    const start = trimmed.indexOf('{');
-    const end = trimmed.lastIndexOf('}');
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
     if (start !== -1 && end > start) {
-      return JSON.parse(trimmed.slice(start, end + 1));
+      return JSON.parse(cleaned.slice(start, end + 1));
     }
     throw new Error('Response does not contain a valid JSON object');
   }
@@ -393,7 +399,8 @@ export class InterviewService {
           previousTurn: options?.previousTurn,
           retryError: lastError,
         });
-        const res = await this.llmClient.generateJson(messages, 'strong');
+        const modelTier = attempt === 0 ? 'strong' : 'fast';
+        const res = await this.llmClient.generateJson(messages, modelTier);
         tokensUsed += res.tokensUsed;
 
         options?.onVerifying?.();
@@ -474,7 +481,12 @@ export class InterviewService {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const messages = buildReportMessages(session, lastError);
-        const res = await this.llmClient.generateJson(messages, 'strong', 150_000);
+        const modelTier = attempt === 0 ? 'strong' : 'fast';
+        const res = await this.llmClient.generateJson(
+          messages,
+          modelTier,
+          modelTier === 'strong' ? 150_000 : 90_000,
+        );
         tokensUsed += res.tokensUsed;
 
         const rawObj = extractJsonObject(res.rawJson);

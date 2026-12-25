@@ -126,4 +126,75 @@ describe('prompt-builder', () => {
     expect(md).toContain('src/app.ts');
     expect(md).toContain('- **服务稳定性加固**');
   });
+
+  it('rotates source snippets to unvisited files on next_topic turns', () => {
+    const multiFileSession: InterviewSessionState = {
+      ...BASE_SESSION,
+      repoAnalysis: {
+        ...BASE_SESSION.repoAnalysis,
+        indexedFiles: [
+          ...BASE_SESSION.repoAnalysis.indexedFiles,
+          {
+            path: 'src/cache.ts',
+            language: 'typescript',
+            sizeBytes: 600,
+            lineCount: 50,
+            score: 9,
+            scoreReasons: ['core-dir'],
+            symbols: [
+              {
+                name: 'getCache',
+                kind: 'function',
+                signature: 'export function getCache(k: string)',
+                startLine: 1,
+                endLine: 12,
+                exported: true,
+              },
+            ],
+            previewSnippet: 'export function getCache(k: string) { return k; }',
+          },
+          {
+            path: 'src/router.ts',
+            language: 'typescript',
+            sizeBytes: 700,
+            lineCount: 60,
+            score: 8,
+            scoreReasons: ['core-dir'],
+            symbols: [
+              {
+                name: 'dispatch',
+                kind: 'function',
+                signature: 'export function dispatch(req: unknown)',
+                startLine: 1,
+                endLine: 20,
+                exported: true,
+              },
+            ],
+            previewSnippet: 'export function dispatch(req: unknown) { return req; }',
+          },
+        ],
+      },
+      turns: [
+        {
+          turnIndex: 1,
+          question: '请解释 startServer 的停机流程。',
+          intent: '生命周期考察',
+          evidence: {
+            filePath: 'src/app.ts',
+            symbolName: 'startServer',
+            startLine: 1,
+            endLine: 20,
+          },
+          codeSnippet: 'export function startServer() {}',
+          isFollowUp: false,
+        },
+      ],
+    };
+
+    const msgs = buildQuestionMessages(multiFileSession, 2, { mode: 'next_topic' });
+    const userPrompt = msgs[1]?.content ?? '';
+    expect(userPrompt).toContain('FILE src/cache.ts');
+    expect(userPrompt).toContain('FILE src/router.ts');
+    expect(userPrompt).not.toContain('FILE src/app.ts (前');
+  });
 });

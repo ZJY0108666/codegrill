@@ -43,9 +43,23 @@ function toHttpException(error: unknown): HttpException {
   return new HttpException(fallback, 500);
 }
 
+const SSE_KEEPALIVE_INTERVAL_MS = 10_000;
+
 function writeSseEvent(res: Response, event: SseInterviewEvent | SseJobEvent): void {
   if (res.writableEnded || res.destroyed) return;
   res.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+function startSseKeepAlive(res: Response): () => void {
+  const timer = setInterval(() => {
+    if (res.writableEnded || res.destroyed) {
+      clearInterval(timer);
+      return;
+    }
+    res.write(': keepalive\n\n');
+  }, SSE_KEEPALIVE_INTERVAL_MS);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }
 
 function splitIntoChunks(text: string, size = 10): string[] {
@@ -90,10 +104,12 @@ export class InterviewController {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
+    let stopKeepAlive: () => void = () => undefined;
     const sub = this.jobService.subscribe(
       jobId,
       (evt) => writeSseEvent(res, evt),
       () => {
+        stopKeepAlive();
         if (!res.writableEnded && !res.destroyed) {
           res.end();
         }
@@ -110,7 +126,9 @@ export class InterviewController {
       return;
     }
 
+    stopKeepAlive = startSseKeepAlive(res);
     req.on('close', () => {
+      stopKeepAlive();
       sub.unsubscribe();
     });
   }
@@ -156,12 +174,18 @@ export class InterviewController {
   async answerStream(
     @Param('id') id: string,
     @Body() body: unknown,
+    @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
+
+    const stopKeepAlive = startSseKeepAlive(res);
+    req.on('close', () => {
+      stopKeepAlive();
+    });
 
     try {
       const updated = await this.interviewService.submitAnswerWithProgress(id, body, (evt) => {
@@ -198,6 +222,7 @@ export class InterviewController {
         });
       }
     } finally {
+      stopKeepAlive();
       res.end();
     }
   }

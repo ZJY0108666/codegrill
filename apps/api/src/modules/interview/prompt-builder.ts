@@ -110,12 +110,21 @@ export function buildQuestionMessages(
     buildEvidenceIndexBlock(session),
     '### 核心文件真实源码片段（务必基于实际实现提问，勿臆测函数体）',
     (() => {
-      const targetFiles =
-        mode === 'follow_up' && opts.previousTurn
-          ? session.repoAnalysis.indexedFiles.filter(
-              (f) => f.path === opts.previousTurn?.evidence.filePath,
-            )
-          : session.repoAnalysis.indexedFiles.slice(0, 2);
+      let targetFiles;
+      if (mode === 'follow_up' && opts.previousTurn) {
+        targetFiles = session.repoAnalysis.indexedFiles.filter(
+          (f) => f.path === opts.previousTurn?.evidence.filePath,
+        );
+      } else {
+        const visitedPaths = new Set(session.turns.map((t) => t.evidence.filePath));
+        const unvisited = session.repoAnalysis.indexedFiles.filter(
+          (f) => !visitedPaths.has(f.path),
+        );
+        targetFiles =
+          unvisited.length > 0
+            ? unvisited.slice(0, 2)
+            : session.repoAnalysis.indexedFiles.slice(0, 2);
+      }
       const blocks = targetFiles.slice(0, 2).map((file) => {
         const raw = (file.fullContent ?? file.previewSnippet).split(/\r?\n/).slice(0, 120);
         const numbered = raw.map((line, i) => `${i + 1}: ${line}`).join('\n');

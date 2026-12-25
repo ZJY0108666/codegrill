@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   SubmitAnswerRequestSchema,
   type InterviewSessionState,
@@ -40,6 +40,7 @@ export function InterviewWorkspace({
 }: InterviewWorkspaceProps) {
   const [answer, setAnswer] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [stageMessage, setStageMessage] = useState('');
   const [streamingText, setStreamingText] = useState('');
   const [streamingTurnIndex, setStreamingTurnIndex] = useState<number | null>(null);
@@ -48,6 +49,41 @@ export function InterviewWorkspace({
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number>(session.currentTurn);
   const [mobileTab, setMobileTab] = useState<'chat' | 'code'>('chat');
+
+  const draftKey = `codegrill_draft_${session.id}_${session.currentTurn}`;
+
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(draftKey);
+      setAnswer(saved ?? '');
+    } catch {
+      setAnswer('');
+    }
+  }, [draftKey]);
+
+  useEffect(() => {
+    try {
+      if (answer) {
+        window.sessionStorage.setItem(draftKey, answer);
+      } else {
+        window.sessionStorage.removeItem(draftKey);
+      }
+    } catch {
+      // Ignore storage quota or private-mode restrictions.
+    }
+  }, [answer, draftKey]);
+
+  useEffect(() => {
+    if (!isStreaming) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isStreaming]);
 
   const inspectedTurn =
     session.turns.find((t) => t.turnIndex === selectedTurnIndex) ??
@@ -118,6 +154,11 @@ export function InterviewWorkspace({
             setStreamingTurnIndex(evt.turnIndex);
             setStreamingText((prev) => prev + evt.delta);
           } else if (evt.type === 'turn_ready') {
+            try {
+              window.sessionStorage.removeItem(draftKey);
+            } catch {
+              // Ignore storage restrictions.
+            }
             setAnswer('');
             setStageMessage('');
             setStreamingText('');
@@ -125,6 +166,11 @@ export function InterviewWorkspace({
             setSelectedTurnIndex(evt.session.currentTurn);
             onSessionUpdate(evt.session);
           } else if (evt.type === 'report_ready') {
+            try {
+              window.sessionStorage.removeItem(draftKey);
+            } catch {
+              // Ignore storage restrictions.
+            }
             setAnswer('');
             setStageMessage('');
             setStreamingText('');
@@ -310,9 +356,14 @@ export function InterviewWorkspace({
             })}
 
             {isStreaming && stageMessage && (
-              <div className="flex items-center gap-2 rounded border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 font-mono text-xs text-sky-200">
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
-                <span>{stageMessage}</span>
+              <div className="flex items-center justify-between gap-2 rounded border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 font-mono text-xs text-sky-200">
+                <div className="flex items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
+                  <span>{stageMessage}</span>
+                </div>
+                <span className="shrink-0 text-[11px] text-sky-300/90">
+                  已耗时 {elapsedSeconds}s
+                </span>
               </div>
             )}
 
@@ -343,8 +394,14 @@ export function InterviewWorkspace({
                   ? '最后一轮回答：提交后将生成《盲区诊断 + STAR 简历改写报告》…（Ctrl+Enter 提交）'
                   : '输入你的技术思路、边界兜底或量化取舍…若回答含糊将触发连环深挖（Ctrl+Enter 提交）'
               }
-              className="mb-3 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+              className="mb-1.5 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
             />
+            <div className="mb-3 flex items-center justify-between font-mono text-[11px] text-slate-500">
+              <span>Ctrl+Enter / Cmd+Enter 提交 · 草稿自动本地保存</span>
+              <span className={answer.length > 3800 ? 'text-amber-300' : undefined}>
+                {answer.length} / 4000
+              </span>
+            </div>
 
             {errorMessage && (
               <div

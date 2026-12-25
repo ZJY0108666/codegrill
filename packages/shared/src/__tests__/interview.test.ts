@@ -5,6 +5,7 @@ import {
   DiagnosticReportSchema,
   InterviewQuestionSchema,
 } from '../schemas/interview';
+import { SubmitAnswerRequestSchema } from '../schemas/session';
 
 describe('interview schemas', () => {
   it('validates CreateInterviewRequestSchema', () => {
@@ -89,5 +90,14 @@ describe('interview schemas', () => {
       ],
     });
     expect(report.success).toBe(true);
+  });
+
+  it('validates SubmitAnswerRequestSchema bounds', () => {
+    expect(SubmitAnswerRequestSchema.safeParse({ answer: '太短' }).success).toBe(false);
+    expect(
+      SubmitAnswerRequestSchema.safeParse({
+        answer: '我们通过 AbortController 取消过期请求避免竞态覆盖。',
+      }).success,
+    ).toBe(true);
   });
 });

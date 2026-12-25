@@ -18,6 +18,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { CodeEvidencePanel } from './CodeEvidencePanel';
+import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../lib/labels';
 
 interface InterviewWorkspaceProps {
   apiBaseUrl: string;
@@ -25,12 +26,6 @@ interface InterviewWorkspaceProps {
   onSessionUpdate: (next: InterviewSessionState) => void;
   onReset: () => void;
 }
-
-const STRICTNESS_LABELS: Record<InterviewSessionState['strictness'], string> = {
-  gentle: '引导型',
-  standard: '常规技术面',
-  pressure: '压力深挖型',
-};
 
 export function InterviewWorkspace({
   apiBaseUrl,
@@ -197,10 +192,10 @@ export function InterviewWorkspace({
             {session.owner}/{session.repo}@{session.commitSha.slice(0, 7)}
           </span>
           <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
-            Turn {session.currentTurn} / {session.maxTurns}
+            第 {session.currentTurn} / {session.maxTurns} 轮
           </span>
           <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
-            {session.targetRole}
+            {ROLE_LABELS[session.targetRole]}
           </span>
           <span className="rounded border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-violet-300">
             {STRICTNESS_LABELS[session.strictness]}
@@ -212,7 +207,7 @@ export function InterviewWorkspace({
                 : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
             }`}
           >
-            LLM: {session.llmMode}
+            模式：{LLM_MODE_LABELS[session.llmMode]}
           </span>
         </div>
         <button

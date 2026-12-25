@@ -14,6 +14,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { getClientHeaders } from '../../lib/client-id';
+import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../../lib/labels';
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
@@ -155,15 +156,15 @@ export default function HistoryPage() {
                       {item.commitSha.slice(0, 7)}
                     </span>
                     <span className="rounded border border-slate-700 bg-[#0b0e14] px-1.5 py-0.5 text-[10px] text-slate-300">
-                      {item.targetRole}
+                      {ROLE_LABELS[item.targetRole]}
                     </span>
                     <span className="rounded border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-300">
-                      {item.strictness}
+                      {STRICTNESS_LABELS[item.strictness]}
                     </span>
                   </div>
                   <p className="mt-1.5 font-mono text-xs text-slate-500">
                     {new Date(item.createdAt).toLocaleString('zh-CN')} · 进度 {item.currentTurn}/
-                    {item.maxTurns} 轮 · {item.llmMode}
+                    {item.maxTurns} 轮 · {LLM_MODE_LABELS[item.llmMode]}
                   </p>
                 </div>
 

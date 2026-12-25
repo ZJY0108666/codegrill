@@ -30,6 +30,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { getClientHeaders } from '../lib/client-id';
+import { ROLE_LABELS } from '../lib/labels';
 
 const SAMPLE_REPOS: Array<{ label: string; url: string; role: TargetRole; jd: string }> = [
   {
@@ -49,6 +50,12 @@ const SAMPLE_REPOS: Array<{ label: string; url: string; role: TargetRole; jd: st
     url: 'https://github.com/gin-gonic/gin',
     role: 'backend',
     jd: '负责高并发 API 服务开发，熟悉 Go 语言接口设计、路由树实现、中间件责任链以及内存与性能调优。',
+  },
+  {
+    label: 'dtolnay/anyhow (Rust 后端)',
+    url: 'https://github.com/dtolnay/anyhow',
+    role: 'backend',
+    jd: '负责 Rust 基础库与高可靠后端服务研发，深入理解错误处理、Trait 抽象、内存布局与零成本封装。',
   },
 ];
 
@@ -275,7 +282,7 @@ export default function HomePage() {
         <div>
           <div className="mb-3 inline-flex items-center gap-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-xs text-emerald-300">
             <Terminal className="h-3.5 w-3.5" />
-            Sprint 2 · Import Graph 枢纽打分 · 异步进度 SSE · 会话持久化与历史
+            v1.0 · 支持 TS / JS / Python / Go / Java / Rust · 零代码执行
           </div>
           <h1 className="text-3xl font-semibold tracking-tight text-slate-50 md:text-4xl">
             CodeGrill
@@ -310,7 +317,7 @@ export default function HomePage() {
               <GitBranch className="h-4 w-4 text-slate-400" />
               配置你的模拟面试
             </h2>
-            <span className="font-mono text-xs text-slate-500">POST /api/interviews/jobs</span>
+            <span className="font-mono text-xs text-slate-500">实时流式解析 · 支持刷新恢复</span>
           </div>
 
           <div className="mb-4 flex flex-wrap gap-2">
@@ -347,13 +354,13 @@ export default function HomePage() {
                     key={role}
                     type="button"
                     onClick={() => setTargetRole(role)}
-                    className={`rounded border px-2 py-1.5 font-mono text-xs transition ${
+                    className={`rounded border px-2 py-1.5 text-xs transition ${
                       targetRole === role
                         ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
                         : 'border-slate-700 bg-[#0b0e14] text-slate-400 hover:border-slate-600'
                     }`}
                   >
-                    {role}
+                    {ROLE_LABELS[role]}
                   </button>
                 ))}
               </div>
@@ -410,8 +417,20 @@ export default function HomePage() {
             value={jdText}
             onChange={(e) => setJdText(e.target.value)}
             placeholder="粘贴招聘 JD 中的岗位职责与任职要求，用于核心文件相关性打分与追问侧重..."
-            className="mb-4 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+            className="mb-1.5 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
           />
+          <div className="mb-4 flex items-center justify-between font-mono text-[11px] text-slate-500">
+            <span>
+              {jdText.trim().length > 0 && jdText.trim().length < 20 ? (
+                <span className="text-amber-300">还差 {20 - jdText.trim().length} 字</span>
+              ) : (
+                '用于核心文件相关性加权与追问侧重'
+              )}
+            </span>
+            <span className={jdText.length > 7600 ? 'text-amber-300' : undefined}>
+              {jdText.length} / 8000
+            </span>
+          </div>
 
           <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="focusNote">
             自述 / 重点考察方向（选填，最多 500 字）
@@ -550,7 +569,7 @@ export default function HomePage() {
                 </span>
                 {result.cached && (
                   <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-normal text-emerald-300">
-                    cached
+                    命中缓存
                   </span>
                 )}
               </h2>
@@ -588,8 +607,8 @@ export default function HomePage() {
                     className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-300"
                   >
                     {hub.path}{' '}
-                    <span className="text-sky-300">in:{hub.inDegree}</span>{' '}
-                    <span className="text-slate-500">out:{hub.outDegree}</span>
+                    <span className="text-sky-300">被引用 {hub.inDegree}</span>{' '}
+                    <span className="text-slate-500">· 引用 {hub.outDegree}</span>
                   </span>
                 ))}
               </div>
@@ -608,11 +627,11 @@ export default function HomePage() {
                 <div className="flex items-start justify-between gap-2">
                   <span className="break-all font-medium text-emerald-300">{file.path}</span>
                   <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
-                    score {file.score}
+                    权重 {file.score}
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  {file.language} · {file.lineCount} lines · {file.scoreReasons.join(' · ')}
+                  {file.language} · {file.lineCount} 行 · {file.scoreReasons.join(' · ')}
                 </p>
                 {file.symbols.length > 0 ? (
                   <ul className="mt-2.5 space-y-1 border-t border-slate-800/80 pt-2 text-[11px] text-slate-300">

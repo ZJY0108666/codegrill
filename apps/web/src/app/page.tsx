@@ -5,6 +5,7 @@ import {
   AnalyzeRepoRequestSchema,
   REPO_LIMITS,
   type ApiErrorPayload,
+  type InterviewSessionState,
   type RepoAnalysisResult,
   type TargetRole,
 } from '@codegrill/shared';
@@ -17,9 +18,12 @@ import {
   FileCode2,
   GitBranch,
   Loader2,
+  Play,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
+import { DiagnosticReportView } from '../components/DiagnosticReportView';
+import { InterviewWorkspace } from '../components/InterviewWorkspace';
 
 const SAMPLE_REPOS: Array<{ label: string; url: string; role: TargetRole; jd: string }> = [
   {
@@ -56,12 +60,12 @@ const PIPELINE_STEPS = [
   {
     step: '03',
     title: '6 轮代码证据追问',
-    desc: 'SSE 流式输出，每道追问绑定真实 filePath / symbolName / 行号并通过存在性校验（Phase 2）。',
+    desc: 'SSE 流式输出，每道追问绑定真实 filePath / symbolName / 行号并通过存在性校验。',
   },
   {
     step: '04',
     title: '盲区诊断与 STAR 改写',
-    desc: '生成按代码证据归因的盲区报告及 2~3 条可直接粘贴的简历 STAR 改写（Phase 2）。',
+    desc: '生成按代码证据归因的盲区报告及 2~3 条可直接粘贴的简历 STAR 改写，支持 MD 导出。',
   },
 ];
 
@@ -71,27 +75,68 @@ export default function HomePage() {
   const [repoUrl, setRepoUrl] = useState('');
   const [targetRole, setTargetRole] = useState<TargetRole>('fullstack');
   const [jdText, setJdText] = useState('');
-  const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [status, setStatus] = useState<'idle' | 'loading-interview' | 'loading-analyze' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [result, setResult] = useState<RepoAnalysisResult | null>(null);
+  const [session, setSession] = useState<InterviewSessionState | null>(null);
   const [showRepoMap, setShowRepoMap] = useState(false);
 
-  const handleAnalyze = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const validateInput = () => {
     const parsed = AnalyzeRepoRequestSchema.safeParse({
       repoUrl,
       targetRole,
       jdText,
     });
-
     if (!parsed.success) {
       setStatus('error');
       setResult(null);
       setErrorMessage(parsed.error.issues[0]?.message ?? '输入校验未通过，请检查填写内容。');
-      return;
+      return null;
     }
+    return parsed.data;
+  };
 
-    setStatus('loading');
+  const handleStartInterview = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const data = validateInput();
+    if (!data) return;
+
+    setStatus('loading-interview');
+    setErrorMessage('');
+    setResult(null);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/interviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+
+      if (!response.ok) {
+        const errBody = (await response.json().catch(() => null)) as ApiErrorPayload | null;
+        setStatus('error');
+        setErrorMessage(
+          errBody?.message || `创建面试会话失败（HTTP ${response.status}），请稍后重试。`,
+        );
+        return;
+      }
+
+      const created = (await response.json()) as InterviewSessionState;
+      setSession(created);
+      setStatus('success');
+    } catch {
+      setStatus('error');
+      setErrorMessage(
+        `无法连接到本地 API（${API_BASE_URL}）。请先运行 pnpm dev:api 启动后端服务后重试。`,
+      );
+    }
+  };
+
+  const handleAnalyzeOnly = async () => {
+    const data = validateInput();
+    if (!data) return;
+
+    setStatus('loading-analyze');
     setErrorMessage('');
     setResult(null);
 
@@ -99,7 +144,7 @@ export default function HomePage() {
       const response = await fetch(`${API_BASE_URL}/api/repos/analyze`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(parsed.data),
+        body: JSON.stringify(data),
       });
 
       if (!response.ok) {
@@ -111,8 +156,8 @@ export default function HomePage() {
         return;
       }
 
-      const data = (await response.json()) as RepoAnalysisResult;
-      setResult(data);
+      const analyzed = (await response.json()) as RepoAnalysisResult;
+      setResult(analyzed);
       setStatus('success');
       setShowRepoMap(false);
     } catch {
@@ -132,13 +177,21 @@ export default function HomePage() {
     setResult(null);
   };
 
+  const handleResetSession = () => {
+    setSession(null);
+    setStatus('idle');
+    setErrorMessage('');
+  };
+
+  const isLoading = status === 'loading-interview' || status === 'loading-analyze';
+
   return (
     <main className="mx-auto max-w-6xl px-6 py-12">
       <header className="mb-10 flex flex-col gap-4 border-b border-slate-800 pb-8 md:flex-row md:items-end md:justify-between">
         <div>
           <div className="mb-3 inline-flex items-center gap-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-xs text-emerald-300">
             <Terminal className="h-3.5 w-3.5" />
-            Phase 1 Ready · 静态代码解析引擎已接入（追问引擎将在 Phase 2 接入）
+            Phase 2 Ready · 6 轮代码驱动追问 · 证据强校验 · STAR 诊断报告
           </div>
           <h1 className="text-3xl font-semibold tracking-tight text-slate-50 md:text-4xl">
             CodeGrill
@@ -154,245 +207,275 @@ export default function HomePage() {
         </div>
       </header>
 
-      <section className="grid gap-8 lg:grid-cols-12">
-        <form
-          onSubmit={handleAnalyze}
-          className="rounded-lg border border-slate-800 bg-[#11161f] p-6 lg:col-span-7"
-        >
-          <div className="mb-5 flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-base font-medium text-slate-100">
-              <GitBranch className="h-4 w-4 text-slate-400" />
-              运行仓库静态解析（Phase 1）
-            </h2>
-            <span className="font-mono text-xs text-slate-500">POST /api/repos/analyze</span>
-          </div>
-
-          <div className="mb-4 flex flex-wrap gap-2">
-            {SAMPLE_REPOS.map((sample) => (
-              <button
-                key={sample.url}
-                type="button"
-                onClick={() => applySample(sample)}
-                className="rounded border border-slate-700 bg-slate-900/70 px-2.5 py-1 font-mono text-xs text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300"
-              >
-                {sample.label}
-              </button>
-            ))}
-          </div>
-
-          <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="repoUrl">
-            公开 GitHub 仓库链接
-          </label>
-          <input
-            id="repoUrl"
-            type="url"
-            value={repoUrl}
-            onChange={(e) => setRepoUrl(e.target.value)}
-            placeholder="https://github.com/owner/repo"
-            className="mb-4 w-full rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 font-mono text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+      {session ? (
+        session.status === 'COMPLETED' ? (
+          <DiagnosticReportView session={session} onReset={handleResetSession} />
+        ) : (
+          <InterviewWorkspace
+            apiBaseUrl={API_BASE_URL}
+            session={session}
+            onSessionUpdate={setSession}
+            onReset={handleResetSession}
           />
-
-          <div className="mb-4">
-            <span className="mb-1.5 block text-xs font-medium text-slate-300">目标岗位方向</span>
-            <div className="grid grid-cols-3 gap-2">
-              {(['frontend', 'backend', 'fullstack'] as const).map((role) => (
-                <button
-                  key={role}
-                  type="button"
-                  onClick={() => setTargetRole(role)}
-                  className={`rounded border px-3 py-1.5 font-mono text-xs transition ${
-                    targetRole === role
-                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
-                      : 'border-slate-700 bg-[#0b0e14] text-slate-400 hover:border-slate-600'
-                  }`}
-                >
-                  {role}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="jdText">
-            目标岗位 JD（20 ~ 8,000 字）
-          </label>
-          <textarea
-            id="jdText"
-            rows={5}
-            value={jdText}
-            onChange={(e) => setJdText(e.target.value)}
-            placeholder="粘贴招聘 JD 中的岗位职责与任职要求，用于核心文件相关性打分与追问侧重..."
-            className="mb-5 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
-          />
-
-          <button
-            type="submit"
-            disabled={status === 'loading'}
-            className="inline-flex w-full items-center justify-center gap-2 rounded bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {status === 'loading' ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                正在拉取 Git Trees 并提取 AST 骨架...
-              </>
-            ) : (
-              <>
-                <Code2 className="h-4 w-4" />
-                分析仓库与核心代码符号
-              </>
-            )}
-          </button>
-
-          {status === 'error' && (
-            <div
-              role="alert"
-              className="mt-4 flex items-start gap-2.5 rounded border border-rose-500/40 bg-rose-500/10 px-3.5 py-3 text-xs leading-relaxed text-rose-200"
+        )
+      ) : (
+        <>
+          <section className="grid gap-8 lg:grid-cols-12">
+            <form
+              onSubmit={handleStartInterview}
+              className="rounded-lg border border-slate-800 bg-[#11161f] p-6 lg:col-span-7"
             >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-              <p>{errorMessage}</p>
-            </div>
-          )}
+              <div className="mb-5 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-base font-medium text-slate-100">
+                  <GitBranch className="h-4 w-4 text-slate-400" />
+                  发起 6 轮代码拷打模拟面试
+                </h2>
+                <span className="font-mono text-xs text-slate-500">POST /api/interviews</span>
+              </div>
 
-          {status === 'success' && result && (
-            <div
-              role="status"
-              className="mt-4 flex items-center gap-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
-            >
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span>
-                解析完成：{result.owner}/{result.repo}@{result.commitSha.slice(0, 7)} · 精选{' '}
-                {result.indexedFiles.length} 个核心文件 · Repo Map {result.estimatedRepoMapTokens}{' '}
-                / {REPO_LIMITS.maxRepoMapTokens} tokens
-                {result.cached ? '（命中缓存）' : ''}
-              </span>
-            </div>
-          )}
-        </form>
-
-        <aside className="flex flex-col gap-4 lg:col-span-5">
-          <div className="rounded-lg border border-slate-800 bg-[#11161f] p-6">
-            <h2 className="mb-4 flex items-center gap-2 text-base font-medium text-slate-100">
-              <FileCode2 className="h-4 w-4 text-slate-400" />
-              四阶段核心管线
-            </h2>
-            <ol className="space-y-4">
-              {PIPELINE_STEPS.map((item) => (
-                <li key={item.step} className="flex gap-3">
-                  <span className="mt-0.5 font-mono text-xs text-emerald-400">{item.step}</span>
-                  <div>
-                    <h3 className="text-sm font-medium text-slate-200">{item.title}</h3>
-                    <p className="mt-0.5 text-xs leading-relaxed text-slate-400">{item.desc}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </div>
-
-          <div className="rounded-lg border border-slate-800 bg-[#11161f] p-5 text-xs leading-relaxed text-slate-400">
-            <p className="font-mono text-slate-300">安全边界承诺</p>
-            <ul className="mt-2 list-disc space-y-1 pl-4">
-              <li>绝不执行目标仓库任何代码、依赖安装或构建脚本</li>
-              <li>严格 GitHub URL 白名单防 SSRF，禁止内网地址与路径穿越</li>
-              <li>源码片段一律放入不可信隔离标签，防止 Prompt Injection</li>
-            </ul>
-          </div>
-        </aside>
-      </section>
-
-      {result && (
-        <section className="mt-8 rounded-lg border border-slate-800 bg-[#11161f] p-6">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-            <div>
-              <h2 className="font-mono text-base font-semibold text-slate-100">
-                {result.owner}/{result.repo}
-                <span className="ml-2 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs font-normal text-slate-300">
-                  {result.defaultBranch}@{result.commitSha.slice(0, 7)}
-                </span>
-                {result.cached && (
-                  <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-normal text-emerald-300">
-                    cached
-                  </span>
-                )}
-              </h2>
-              <p className="mt-1 font-mono text-xs text-slate-400">
-                总文件 {result.totalFiles} → 过滤后 {result.filteredFiles} · 体积{' '}
-                {(result.sizeKb / 1024).toFixed(1)} MB · Repo Map {result.estimatedRepoMapTokens}{' '}
-                / {REPO_LIMITS.maxRepoMapTokens} tokens
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {Object.entries(result.languageSummary)
-                .sort((a, b) => b[1] - a[1])
-                .map(([lang, count]) => (
-                  <span
-                    key={lang}
-                    className="rounded border border-slate-700 bg-[#0b0e14] px-2 py-0.5 font-mono text-xs text-slate-300"
+              <div className="mb-4 flex flex-wrap gap-2">
+                {SAMPLE_REPOS.map((sample) => (
+                  <button
+                    key={sample.url}
+                    type="button"
+                    onClick={() => applySample(sample)}
+                    className="rounded border border-slate-700 bg-slate-900/70 px-2.5 py-1 font-mono text-xs text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-300"
                   >
-                    {lang}: {count}
-                  </span>
+                    {sample.label}
+                  </button>
                 ))}
-            </div>
-          </div>
+              </div>
 
-          <h3 className="mb-3 text-sm font-medium text-slate-200">
-            Top 核心文件与 AST 符号证据（{result.indexedFiles.length}）
-          </h3>
-          <div className="grid gap-3 md:grid-cols-2">
-            {result.indexedFiles.map((file) => (
-              <div
-                key={file.path}
-                className="rounded border border-slate-800 bg-[#0b0e14] p-4 font-mono text-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="break-all font-medium text-emerald-300">{file.path}</span>
-                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
-                    score {file.score}
+              <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="repoUrl">
+                公开 GitHub 仓库链接
+              </label>
+              <input
+                id="repoUrl"
+                type="url"
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+                placeholder="https://github.com/owner/repo"
+                className="mb-4 w-full rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 font-mono text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+              />
+
+              <div className="mb-4">
+                <span className="mb-1.5 block text-xs font-medium text-slate-300">目标岗位方向</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['frontend', 'backend', 'fullstack'] as const).map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => setTargetRole(role)}
+                      className={`rounded border px-3 py-1.5 font-mono text-xs transition ${
+                        targetRole === role
+                          ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                          : 'border-slate-700 bg-[#0b0e14] text-slate-400 hover:border-slate-600'
+                      }`}
+                    >
+                      {role}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="jdText">
+                目标岗位 JD（20 ~ 8,000 字）
+              </label>
+              <textarea
+                id="jdText"
+                rows={5}
+                value={jdText}
+                onChange={(e) => setJdText(e.target.value)}
+                placeholder="粘贴招聘 JD 中的岗位职责与任职要求，用于核心文件相关性打分与追问侧重..."
+                className="mb-5 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+              />
+
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {status === 'loading-interview' ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      解析仓库并生成第 1 轮追问…
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-4 w-4" />
+                      开始 6 轮模拟面试
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => void handleAnalyzeOnly()}
+                  className="inline-flex items-center justify-center gap-2 rounded border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {status === 'loading-analyze' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Code2 className="h-4 w-4" />
+                  )}
+                  仅静态解析
+                </button>
+              </div>
+
+              {status === 'error' && (
+                <div
+                  role="alert"
+                  className="mt-4 flex items-start gap-2.5 rounded border border-rose-500/40 bg-rose-500/10 px-3.5 py-3 text-xs leading-relaxed text-rose-200"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                  <p>{errorMessage}</p>
+                </div>
+              )}
+
+              {status === 'success' && result && (
+                <div
+                  role="status"
+                  className="mt-4 flex items-center gap-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <span>
+                    解析完成：{result.owner}/{result.repo}@{result.commitSha.slice(0, 7)} · 精选{' '}
+                    {result.indexedFiles.length} 个核心文件 · Repo Map{' '}
+                    {result.estimatedRepoMapTokens} / {REPO_LIMITS.maxRepoMapTokens} tokens
+                    {result.cached ? '（命中缓存）' : ''}
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  {file.language} · {file.lineCount} lines · {file.scoreReasons.join(' · ')}
-                </p>
-                {file.symbols.length > 0 ? (
-                  <ul className="mt-2.5 space-y-1 border-t border-slate-800/80 pt-2 text-[11px] text-slate-300">
-                    {file.symbols.slice(0, 6).map((sym) => (
-                      <li key={`${sym.kind}-${sym.name}-${sym.startLine}`} className="truncate">
-                        <span className="text-slate-500">
-                          [L{sym.startLine}-L{sym.endLine}]
-                        </span>{' '}
-                        <span className="text-sky-300">{sym.kind}</span> {sym.name}
-                      </li>
-                    ))}
-                    {file.symbols.length > 6 && (
-                      <li className="text-slate-500">+ 其余 {file.symbols.length - 6} 个符号</li>
+              )}
+            </form>
+
+            <aside className="flex flex-col gap-4 lg:col-span-5">
+              <div className="rounded-lg border border-slate-800 bg-[#11161f] p-6">
+                <h2 className="mb-4 flex items-center gap-2 text-base font-medium text-slate-100">
+                  <FileCode2 className="h-4 w-4 text-slate-400" />
+                  四阶段核心管线
+                </h2>
+                <ol className="space-y-4">
+                  {PIPELINE_STEPS.map((item) => (
+                    <li key={item.step} className="flex gap-3">
+                      <span className="mt-0.5 font-mono text-xs text-emerald-400">{item.step}</span>
+                      <div>
+                        <h3 className="text-sm font-medium text-slate-200">{item.title}</h3>
+                        <p className="mt-0.5 text-xs leading-relaxed text-slate-400">{item.desc}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-[#11161f] p-5 text-xs leading-relaxed text-slate-400">
+                <p className="font-mono text-slate-300">安全边界承诺</p>
+                <ul className="mt-2 list-disc space-y-1 pl-4">
+                  <li>绝不执行目标仓库任何代码、依赖安装或构建脚本</li>
+                  <li>严格 GitHub URL 白名单防 SSRF，禁止内网地址与路径穿越</li>
+                  <li>源码片段一律放入不可信隔离标签，防止 Prompt Injection</li>
+                </ul>
+              </div>
+            </aside>
+          </section>
+
+          {result && (
+            <section className="mt-8 rounded-lg border border-slate-800 bg-[#11161f] p-6">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                <div>
+                  <h2 className="font-mono text-base font-semibold text-slate-100">
+                    {result.owner}/{result.repo}
+                    <span className="ml-2 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-xs font-normal text-slate-300">
+                      {result.defaultBranch}@{result.commitSha.slice(0, 7)}
+                    </span>
+                    {result.cached && (
+                      <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-normal text-emerald-300">
+                        cached
+                      </span>
                     )}
-                  </ul>
-                ) : (
-                  <p className="mt-2 text-[11px] text-slate-500">未提取到顶层符号</p>
+                  </h2>
+                  <p className="mt-1 font-mono text-xs text-slate-400">
+                    总文件 {result.totalFiles} → 过滤后 {result.filteredFiles} · 体积{' '}
+                    {(result.sizeKb / 1024).toFixed(1)} MB · Repo Map{' '}
+                    {result.estimatedRepoMapTokens} / {REPO_LIMITS.maxRepoMapTokens} tokens
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(result.languageSummary)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([lang, count]) => (
+                      <span
+                        key={lang}
+                        className="rounded border border-slate-700 bg-[#0b0e14] px-2 py-0.5 font-mono text-xs text-slate-300"
+                      >
+                        {lang}: {count}
+                      </span>
+                    ))}
+                </div>
+              </div>
+
+              <h3 className="mb-3 text-sm font-medium text-slate-200">
+                Top 核心文件与 AST 符号证据（{result.indexedFiles.length}）
+              </h3>
+              <div className="grid gap-3 md:grid-cols-2">
+                {result.indexedFiles.map((file) => (
+                  <div
+                    key={file.path}
+                    className="rounded border border-slate-800 bg-[#0b0e14] p-4 font-mono text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="break-all font-medium text-emerald-300">{file.path}</span>
+                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
+                        score {file.score}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {file.language} · {file.lineCount} lines · {file.scoreReasons.join(' · ')}
+                    </p>
+                    {file.symbols.length > 0 ? (
+                      <ul className="mt-2.5 space-y-1 border-t border-slate-800/80 pt-2 text-[11px] text-slate-300">
+                        {file.symbols.slice(0, 6).map((sym) => (
+                          <li key={`${sym.kind}-${sym.name}-${sym.startLine}`} className="truncate">
+                            <span className="text-slate-500">
+                              [L{sym.startLine}-L{sym.endLine}]
+                            </span>{' '}
+                            <span className="text-sky-300">{sym.kind}</span> {sym.name}
+                          </li>
+                        ))}
+                        {file.symbols.length > 6 && (
+                          <li className="text-slate-500">+ 其余 {file.symbols.length - 6} 个符号</li>
+                        )}
+                      </ul>
+                    ) : (
+                      <p className="mt-2 text-[11px] text-slate-500">未提取到顶层符号</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-5">
+                <button
+                  type="button"
+                  onClick={() => setShowRepoMap((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300 hover:text-emerald-300"
+                >
+                  {showRepoMap ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                  {showRepoMap ? '收起' : '展开'} Repo Map 原文预览
+                </button>
+                {showRepoMap && (
+                  <pre className="mt-3 max-h-96 overflow-auto rounded border border-slate-800 bg-[#0b0e14] p-4 font-mono text-xs leading-relaxed text-slate-300">
+                    {result.repoMap}
+                  </pre>
                 )}
               </div>
-            ))}
-          </div>
-
-          <div className="mt-5">
-            <button
-              type="button"
-              onClick={() => setShowRepoMap((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300 hover:text-emerald-300"
-            >
-              {showRepoMap ? (
-                <ChevronDown className="h-4 w-4" />
-              ) : (
-                <ChevronRight className="h-4 w-4" />
-              )}
-              {showRepoMap ? '收起' : '展开'} Repo Map 原文预览
-            </button>
-            {showRepoMap && (
-              <pre className="mt-3 max-h-96 overflow-auto rounded border border-slate-800 bg-[#0b0e14] p-4 font-mono text-xs leading-relaxed text-slate-300">
-                {result.repoMap}
-              </pre>
-            )}
-          </div>
-        </section>
+            </section>
+          )}
+        </>
       )}
     </main>
   );

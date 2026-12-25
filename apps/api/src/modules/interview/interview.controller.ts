@@ -141,6 +141,7 @@ export class InterviewController {
   }
 
   @Post(':id/answer-stream')
+  @HttpCode(200)
   async answerStream(
     @Param('id') id: string,
     @Body() body: unknown,

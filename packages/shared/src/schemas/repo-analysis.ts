@@ -80,6 +80,13 @@ export const ManifestSummarySchema = z.object({
 });
 export type ManifestSummary = z.infer<typeof ManifestSummarySchema>;
 
+export const ImportHubSchema = z.object({
+  path: z.string().trim().min(1),
+  inDegree: z.number().int().nonnegative(),
+  outDegree: z.number().int().nonnegative(),
+});
+export type ImportHub = z.infer<typeof ImportHubSchema>;
+
 export const AnalyzeRepoRequestSchema = z.object({
   repoUrl: PublicGitHubUrlSchema,
   jdText: z
@@ -104,6 +111,7 @@ export const RepoAnalysisResultSchema = z.object({
   manifests: z.array(ManifestSummarySchema),
   readmeExcerpt: z.string(),
   indexedFiles: z.array(IndexedFileSchema),
+  importHubs: z.array(ImportHubSchema).optional().default([]),
   repoMap: z.string(),
   estimatedRepoMapTokens: z.number().int().nonnegative(),
   cached: z.boolean(),

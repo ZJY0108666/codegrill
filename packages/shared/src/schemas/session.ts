@@ -62,6 +62,23 @@ export const InterviewSessionStateSchema = z.object({
 });
 export type InterviewSessionState = z.infer<typeof InterviewSessionStateSchema>;
 
+export const InterviewSessionSummarySchema = z.object({
+  id: z.string().trim().min(1),
+  owner: z.string().trim().min(1),
+  repo: z.string().trim().min(1),
+  commitSha: z.string().trim().min(7),
+  targetRole: TargetRoleSchema,
+  strictness: InterviewStrictnessSchema,
+  status: SessionStatusSchema,
+  currentTurn: z.number().int().min(1),
+  maxTurns: z.number().int().min(1),
+  overallScore: z.number().int().min(0).max(100).optional(),
+  llmMode: LlmModeSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type InterviewSessionSummary = z.infer<typeof InterviewSessionSummarySchema>;
+
 export type SseInterviewStage =
   | 'evaluating_answer'
   | 'selecting_evidence'
@@ -76,3 +93,22 @@ export type SseInterviewEvent =
   | { type: 'turn_ready'; session: InterviewSessionState }
   | { type: 'report_ready'; session: InterviewSessionState }
   | { type: 'error'; code: string; message: string };
+
+export type InterviewJobStage =
+  | 'metadata_gate'
+  | 'fetching_tree'
+  | 'filtering_noise'
+  | 'scoring_and_graph'
+  | 'extracting_ast'
+  | 'generating_first_turn';
+
+export type SseJobEvent =
+  | {
+      type: 'job_stage';
+      stage: InterviewJobStage;
+      message: string;
+      elapsedMs: number;
+      stats?: Record<string, number | string>;
+    }
+  | { type: 'job_completed'; sessionId: string; session: InterviewSessionState }
+  | { type: 'job_error'; code: string; message: string };

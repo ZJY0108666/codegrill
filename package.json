@@ -16,6 +16,7 @@
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md}\"",
     "check-secrets": "node scripts/check-secrets.mjs",
     "eval:offline": "node scripts/eval-benchmark.mjs --mode=offline",
+    "smoke:e2e": "node scripts/smoke-e2e.mjs",
     "test": "pnpm -r test",
     "verify": "pnpm typecheck && pnpm lint && pnpm check-secrets && pnpm test"
   },

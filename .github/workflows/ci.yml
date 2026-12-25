@@ -41,3 +41,6 @@ jobs:
 
       - name: Unit tests
         run: pnpm test
+
+      - name: HTTP E2E smoke test
+        run: pnpm smoke:e2e

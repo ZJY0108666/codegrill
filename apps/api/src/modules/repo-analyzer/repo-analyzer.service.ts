@@ -101,16 +101,22 @@ export class RepoAnalyzerService {
       throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, message, 400);
     }
 
-    const { owner, repo, normalizedUrl } = parsePublicGitHubUrl(parsed.data.repoUrl);
-    emit('metadata_gate', `正在核验 ${owner}/${repo} 公开仓库元信息与体积门禁…`);
+    const { owner, repo, normalizedUrl, branch, subpath } = parsePublicGitHubUrl(parsed.data.repoUrl);
+    emit(
+      'metadata_gate',
+      subpath
+        ? `正在核验 ${owner}/${repo}（子目录 ${subpath}）公开仓库元信息与体积门禁…`
+        : `正在核验 ${owner}/${repo} 公开仓库元信息与体积门禁…`,
+    );
     const metadata = await this.githubClient.getRepoMetadata(owner, repo);
+    const targetBranch = branch || metadata.defaultBranch;
     const commitSha = await this.githubClient.getDefaultBranchSha(
       owner,
       repo,
-      metadata.defaultBranch,
+      targetBranch,
     );
 
-    const cacheKey = `codegrill:repo:${owner}/${repo}@${commitSha}:${parsed.data.targetRole}`;
+    const cacheKey = `codegrill:repo:${owner}/${repo}@${commitSha}:${parsed.data.targetRole}${subpath ? `:${subpath}` : ''}`;
     const cached = await this.cache.get<RepoAnalysisResult>(cacheKey);
     if (cached) {
       emit('extracting_ast', `命中缓存 ${commitSha.slice(0, 7)}，跳过重复拉取`, {
@@ -124,8 +130,29 @@ export class RepoAnalyzerService {
       };
     }
 
-    emit('fetching_tree', `正在拉取 ${metadata.defaultBranch}@${commitSha.slice(0, 7)} 文件树…`);
-    const treeEntries = await this.githubClient.getRecursiveTree(owner, repo, commitSha);
+    emit('fetching_tree', `正在拉取 ${targetBranch}@${commitSha.slice(0, 7)} 文件树…`);
+    const rawTreeEntries = await this.githubClient.getRecursiveTree(owner, repo, commitSha);
+    const treeEntries = subpath
+      ? rawTreeEntries.filter((entry) => {
+          if (entry.path.startsWith(`${subpath}/`)) return true;
+          if (!entry.path.includes('/')) {
+            const lower = entry.path.toLowerCase();
+            return (
+              lower === 'readme.md' ||
+              lower === 'readme.rst' ||
+              lower === 'readme.txt' ||
+              lower === 'package.json' ||
+              lower === 'tsconfig.json' ||
+              lower === 'go.mod' ||
+              lower === 'pyproject.toml' ||
+              lower === 'requirements.txt' ||
+              lower === 'pom.xml' ||
+              lower === 'cargo.toml'
+            );
+          }
+          return false;
+        })
+      : rawTreeEntries;
 
     const filtered = filterTreeFiles(treeEntries);
     emit('filtering_noise', '已完成噪音目录、锁文件与二进制资源过滤', {
@@ -240,7 +267,8 @@ export class RepoAnalyzerService {
       owner,
       repo,
       normalizedUrl,
-      defaultBranch: metadata.defaultBranch,
+      defaultBranch: targetBranch,
+      ...(subpath ? { subpath } : {}),
       commitSha,
       totalFiles: treeEntries.length,
       filteredFiles: filtered.filteredCount,

@@ -12,12 +12,17 @@ export const REPO_LIMITS = {
 const GITHUB_PUBLIC_REPO_REGEX =
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
 
+const GITHUB_MONOREPO_SUBPATH_REGEX =
+  /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/tree\/([A-Za-z0-9_.-]+)\/(.+?)\/?$/;
+
 const SAFE_SEGMENT_REGEX = /^(?!\.\.?$)[A-Za-z0-9_.-]+$/;
 
 export interface ParsedGitHubRepo {
   owner: string;
   repo: string;
   normalizedUrl: string;
+  branch?: string;
+  subpath?: string;
 }
 
 export class GitHubUrlValidationError extends Error {
@@ -64,27 +69,70 @@ export function parsePublicGitHubUrl(rawUrl: string): ParsedGitHubRepo {
   }
 
   const match = GITHUB_PUBLIC_REPO_REGEX.exec(trimmed);
-  if (!match) {
-    throw new GitHubUrlValidationError(
-      '仅支持标准格式：https://github.com/<owner>/<repo>（不支持子路径或额外参数）。',
-    );
+  if (match) {
+    const owner = match[1];
+    const repo = match[2];
+    if (!owner || !repo || !SAFE_SEGMENT_REGEX.test(owner) || !SAFE_SEGMENT_REGEX.test(repo)) {
+      throw new GitHubUrlValidationError('仓库 owner 或 repo 名称包含非法字符。');
+    }
+
+    if (owner.includes('..') || repo.includes('..')) {
+      throw new GitHubUrlValidationError('仓库名称不允许包含路径穿越序列（..）。');
+    }
+
+    return {
+      owner,
+      repo,
+      normalizedUrl: `https://github.com/${owner}/${repo}`,
+    };
   }
 
-  const owner = match[1];
-  const repo = match[2];
-  if (!owner || !repo || !SAFE_SEGMENT_REGEX.test(owner) || !SAFE_SEGMENT_REGEX.test(repo)) {
-    throw new GitHubUrlValidationError('仓库 owner 或 repo 名称包含非法字符。');
+  const treeMatch = GITHUB_MONOREPO_SUBPATH_REGEX.exec(trimmed);
+  if (treeMatch) {
+    const owner = treeMatch[1];
+    const repo = treeMatch[2];
+    const branch = treeMatch[3];
+    const rawSubpath = treeMatch[4];
+    if (
+      !owner ||
+      !repo ||
+      !branch ||
+      !rawSubpath ||
+      !SAFE_SEGMENT_REGEX.test(owner) ||
+      !SAFE_SEGMENT_REGEX.test(repo) ||
+      !SAFE_SEGMENT_REGEX.test(branch)
+    ) {
+      throw new GitHubUrlValidationError('仓库链接、分支名或子目录包含非法字符。');
+    }
+
+    if (owner.includes('..') || repo.includes('..') || branch.includes('..')) {
+      throw new GitHubUrlValidationError('仓库链接不允许包含路径穿越序列（..）。');
+    }
+
+    const segments = rawSubpath.split('/').filter(Boolean);
+    if (segments.length === 0) {
+      throw new GitHubUrlValidationError(
+        'Monorepo 子目录链接必须指定具体目录，例如 .../tree/main/packages/core。',
+      );
+    }
+    for (const seg of segments) {
+      if (!SAFE_SEGMENT_REGEX.test(seg) || seg.includes('..')) {
+        throw new GitHubUrlValidationError('子目录路径包含非法字符或路径穿越序列（..）。');
+      }
+    }
+    const subpath = segments.join('/');
+    return {
+      owner,
+      repo,
+      branch,
+      subpath,
+      normalizedUrl: `https://github.com/${owner}/${repo}/tree/${branch}/${subpath}`,
+    };
   }
 
-  if (owner.includes('..') || repo.includes('..')) {
-    throw new GitHubUrlValidationError('仓库名称不允许包含路径穿越序列（..）。');
-  }
-
-  return {
-    owner,
-    repo,
-    normalizedUrl: `https://github.com/${owner}/${repo}`,
-  };
+  throw new GitHubUrlValidationError(
+    '仅支持标准格式：https://github.com/<owner>/<repo> 或 .../tree/<branch>/<subpath>。',
+  );
 }
 
 export const PublicGitHubUrlSchema = z.string().transform((value, ctx) => {

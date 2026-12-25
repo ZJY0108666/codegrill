@@ -51,4 +51,21 @@ describe('parsePublicGitHubUrl', () => {
     expect(REPO_LIMITS.maxSizeKb).toBe(204_800);
     expect(REPO_LIMITS.maxFiles).toBe(10_000);
   });
+
+  it('supports Monorepo tree subpath URLs while blocking traversal segments', () => {
+    expect(parsePublicGitHubUrl('https://github.com/vercel/next.js/tree/canary/packages/next/')).toEqual({
+      owner: 'vercel',
+      repo: 'next.js',
+      branch: 'canary',
+      subpath: 'packages/next',
+      normalizedUrl: 'https://github.com/vercel/next.js/tree/canary/packages/next',
+    });
+
+    expect(() =>
+      parsePublicGitHubUrl('https://github.com/vercel/swr/tree/main/../secret'),
+    ).toThrow(GitHubUrlValidationError);
+    expect(() =>
+      parsePublicGitHubUrl('https://github.com/vercel/swr/tree/main'),
+    ).toThrow(GitHubUrlValidationError);
+  });
 });

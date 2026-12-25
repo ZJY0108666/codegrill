@@ -169,6 +169,16 @@ export class InterviewController {
     }
   }
 
+  @Post(':id/finish')
+  @HttpCode(200)
+  async finishEarly(@Param('id') id: string): Promise<InterviewSessionState> {
+    try {
+      return await this.interviewService.finishSessionEarly(id);
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
   @Post(':id/answer-stream')
   @HttpCode(200)
   async answerStream(

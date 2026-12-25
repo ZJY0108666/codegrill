@@ -103,6 +103,7 @@ export const RepoAnalysisResultSchema = z.object({
   repo: z.string().trim().min(1),
   normalizedUrl: z.string().url(),
   defaultBranch: z.string().trim().min(1),
+  subpath: z.string().optional(),
   commitSha: z.string().trim().min(7),
   totalFiles: z.number().int().nonnegative(),
   filteredFiles: z.number().int().nonnegative(),

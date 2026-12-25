@@ -78,7 +78,7 @@ Lightweight container readiness probe returning `{ "ready": true, "service": "co
 - **Guard**: `AnalyzeRateLimitGuard` (`429` / `503 QUOTA_EXCEEDED`).
 - **Status**: `200 OK`
 - **Body** (`AnalyzeRepoRequestSchema`):
-  - `repoUrl`: Public `https://github.com/<owner>/<repo>` URL (strictly blocks non-HTTPS, credentials, ports, query/hash smuggling, path traversal).
+  - `repoUrl`: Public `https://github.com/<owner>/<repo>` URL or Monorepo subdirectory `https://github.com/<owner>/<repo>/tree/<branch>/<subpath>` (strictly blocks non-HTTPS, credentials, ports, query/hash smuggling, path traversal `..`).
   - `jdText`: `20..8000` chars.
   - `targetRole`: `'frontend' | 'backend' | 'fullstack'`.
 - **Response**: `RepoAnalysisResult` (metadata, shallowest-depth manifests up to 6, import hub graph, scored `indexedFiles` with 1-based symbols across TS/JS/Python/Go/Java/Rust, and hard-capped `<= 4,000`-token `repoMap`).
@@ -121,7 +121,12 @@ Lightweight container readiness probe returning `{ "ready": true, "service": "co
 - **Status**: `200 OK`
 - **Body** (`SubmitAnswerRequestSchema`): `{ "answer": "<5..4000 chars>" }`.
 - **Concurrency**: Protected by per-session in-process lock (`409 SESSION_BUSY` on overlap).
-- **Response**: Updated `InterviewSessionState`.
+- **Response**: Updated `InterviewSessionState` (each evaluated turn includes optional granular 4-bar `rubric` out of 100).
+
+#### `POST /api/interviews/:id/finish`
+- **Status**: `200 OK`
+- Ends an active interview early and generates the verified diagnostic report (`dimensionDetails` with `S/A/B/C/D` grades, evidence turns, rationales, and improvement tips).
+- Requires at least 1 answered turn (`409` otherwise) and shares the per-session concurrency lock (`409 SESSION_BUSY`).
 
 #### `POST /api/interviews/:id/answer-stream` (SSE)
 - **Status**: `200 OK`

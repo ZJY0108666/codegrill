@@ -296,4 +296,31 @@ describe('InterviewService', () => {
     expect(session.tokenUsed).toBe(220);
     expect(session.turns[0]?.evidence.symbolName).toBe('getCache');
   });
+
+  it('supports early report generation only after at least one answer and populates granular rubric details', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 6,
+    });
+
+    await expect(service.finishSessionEarly(session.id)).rejects.toMatchObject({
+      httpStatus: 409,
+    });
+
+    const afterOne = await service.submitAnswer(session.id, {
+      answer: '我们在 getCache 里做了缓存去重与超时降级，并发冲突时按请求 key 合并。',
+    });
+    expect(afterOne.turns[0]?.evaluation?.rubric?.totalScore).toBeGreaterThan(0);
+
+    const finished = await service.finishSessionEarly(session.id);
+    expect(finished.status).toBe('COMPLETED');
+    expect(finished.report?.dimensionDetails?.codeDepth.grade).toMatch(/^[SABCD]$/);
+    expect(finished.reportMarkdown).toContain('评分依据');
+  });
 });

@@ -186,6 +186,28 @@ export class LlmClientService {
         : '思路较完整，建议补充压测数据或权衡取舍依据。';
 
     const shouldFollowUp = depthScore <= 3 && consecutiveSameFile < 2;
+    const accuracy = Math.min(25, Math.max(8, 7 + depthScore * 3 + (trimmed.length >= 20 ? 2 : 0)));
+    const edgeCases = Math.min(
+      25,
+      Math.max(
+        6,
+        5 +
+          depthScore * 2 +
+          (matchedKeywords.some((k) => ['超时', '重试', '降级', '校验', 'error', 'fallback'].includes(k))
+            ? 7
+            : 2),
+      ),
+    );
+    const depthAndTradeoff = Math.min(
+      25,
+      Math.max(6, 5 + depthScore * 3 + (trimmed.length >= 45 ? 3 : 0)),
+    );
+    const clarity = Math.min(25, Math.max(8, 8 + Math.min(8, Math.floor(trimmed.length / 12)) + (matchedKeywords.length > 0 ? 4 : 0)));
+    const totalScore = Math.min(100, accuracy + edgeCases + depthAndTradeoff + clarity);
+    const missingPoints: string[] = [];
+    if (edgeCases < 18) missingPoints.push('缺少异常边界/超时降级说明');
+    if (depthAndTradeoff < 18) missingPoints.push('未展开方案对比与设计取舍');
+    if (clarity < 18) missingPoints.push('缺乏量化指标或复杂度分析');
 
     return {
       depthScore,
@@ -193,6 +215,18 @@ export class LlmClientService {
       gapSummary,
       action: shouldFollowUp ? 'follow_up' : 'next_topic',
       referenceAnswerHint: `可按“场景约束 → \`${turn.evidence.symbolName}\` 具体实现 → 边界/并发兜底（如超时、去重、回退）→ 可观测指标”四段式作答。`,
+      rubric: {
+        accuracy,
+        edgeCases,
+        depthAndTradeoff,
+        clarity,
+        totalScore,
+        missingPoints,
+        scoreRationale:
+          depthScore <= 3
+            ? `回答覆盖了主流程，但在边界兜底与权衡量化维度失分较多（${totalScore}/100）。`
+            : `回答贴合真实代码且结构完整，可补充压测指标冲击高分档（${totalScore}/100）。`,
+      },
     };
   }
 
@@ -249,14 +283,60 @@ export class LlmClientService {
       firstTurn?.evidence ?? pickFallbackEvidence(session.repoAnalysis.indexedFiles, new Set()).evidence;
     const secondEv = secondTurn?.evidence ?? firstEv;
 
+    const scoreToGrade = (s: number): 'S' | 'A' | 'B' | 'C' | 'D' =>
+      s >= 90 ? 'S' : s >= 80 ? 'A' : s >= 70 ? 'B' : s >= 60 ? 'C' : 'D';
+    const turnIndices = evaluatedTurns.map((t) => t.turnIndex);
+    const codeDepth = Math.min(95, baseScore + 4);
+    const edgeAndFault = Math.max(45, baseScore - 6);
+    const concurrencyPerf = Math.max(45, baseScore - 3);
+    const architecture = Math.min(95, baseScore + 2);
+    const jdAlignment = Math.min(95, baseScore + 3);
+
     return {
       overallScore: baseScore,
       dimensions: {
-        codeDepth: Math.min(95, baseScore + 4),
-        edgeAndFault: Math.max(45, baseScore - 6),
-        concurrencyPerf: Math.max(45, baseScore - 3),
-        architecture: Math.min(95, baseScore + 2),
-        jdAlignment: Math.min(95, baseScore + 3),
+        codeDepth,
+        edgeAndFault,
+        concurrencyPerf,
+        architecture,
+        jdAlignment,
+      },
+      dimensionDetails: {
+        codeDepth: {
+          score: codeDepth,
+          grade: scoreToGrade(codeDepth),
+          evidenceTurns: turnIndices.slice(0, 2),
+          rationale: `对 \`${firstEv.filePath}\` 的核心实现路径有基本把握，但可更精确说明内部数据结构与状态流转。`,
+          improvementTip: '复盘时对照高亮行号，逐行口述关键分支条件与返回值契约。',
+        },
+        edgeAndFault: {
+          score: edgeAndFault,
+          grade: scoreToGrade(edgeAndFault),
+          evidenceTurns: turnIndices.slice(0, 3),
+          rationale: '主流程表达较顺，但对依赖超时、非法输入和部分失败时的降级行为阐述不足。',
+          improvementTip: '准备“超时阈值 → 重试上限 → 错误分类 → 兜底响应”四步故障剧本。',
+        },
+        concurrencyPerf: {
+          score: concurrencyPerf,
+          grade: scoreToGrade(concurrencyPerf),
+          evidenceTurns: turnIndices.slice(-2),
+          rationale: '对高并发竞态和百倍数据量下的复杂度变化偏定性描述，缺少量化估算。',
+          improvementTip: '明确瓶颈函数的时间/空间复杂度，并补充缓存命中率或 P95 压测基线。',
+        },
+        architecture: {
+          score: architecture,
+          grade: scoreToGrade(architecture),
+          evidenceTurns: turnIndices.slice(0, 2),
+          rationale: '能说明现有模块划分，但缺少与其他备选方案（如推/拉、同步/异步）的权衡比较。',
+          improvementTip: '每讲一个设计决策都补一句“当时放弃了方案 B，因为……代价是……”。',
+        },
+        jdAlignment: {
+          score: jdAlignment,
+          grade: scoreToGrade(jdAlignment),
+          evidenceTurns: turnIndices,
+          rationale: `回答围绕 ${session.targetRole} 岗位核心诉求展开，技术栈关键词匹配度良好。`,
+          improvementTip: '结合 JD 中最靠前的 2 条职责，提前准备对应模块的可量化成果故事。',
+        },
       },
       summary: `已完成 ${session.owner}/${session.repo} 的 ${session.maxTurns} 轮自适应模拟面试（严格度：${session.strictness}，当前为离线 Mock 模式，填入 LLM_API_KEY 后可切换真实大模型深度评审）。`,
       strengths: [

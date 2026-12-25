@@ -45,12 +45,24 @@ export const CodeEvidenceSchema = z
   });
 export type CodeEvidence = z.infer<typeof CodeEvidenceSchema>;
 
+export const TurnRubricSchema = z.object({
+  accuracy: z.number().int().min(0).max(25),
+  edgeCases: z.number().int().min(0).max(25),
+  depthAndTradeoff: z.number().int().min(0).max(25),
+  clarity: z.number().int().min(0).max(25),
+  totalScore: z.number().int().min(0).max(100),
+  missingPoints: z.array(z.string().trim().min(1)).max(5).optional().default([]),
+  scoreRationale: z.string().trim().min(2).optional(),
+});
+export type TurnRubric = z.infer<typeof TurnRubricSchema>;
+
 export const TurnEvaluationSchema = z.object({
   depthScore: z.number().int().min(1).max(5),
   coveredPoints: z.array(z.string().trim().min(1)).max(5),
   gapSummary: z.string().trim().min(2),
   action: z.enum(['follow_up', 'next_topic']),
   referenceAnswerHint: z.string().trim().min(5),
+  rubric: TurnRubricSchema.optional(),
 });
 export type TurnEvaluation = z.infer<typeof TurnEvaluationSchema>;
 
@@ -90,9 +102,31 @@ export const DimensionScoreSchema = z.object({
 });
 export type DimensionScore = z.infer<typeof DimensionScoreSchema>;
 
+export const DimensionGradeSchema = z.enum(['S', 'A', 'B', 'C', 'D']);
+export type DimensionGrade = z.infer<typeof DimensionGradeSchema>;
+
+export const DimensionDetailSchema = z.object({
+  score: z.number().int().min(0).max(100),
+  grade: DimensionGradeSchema,
+  evidenceTurns: z.array(z.number().int().positive()).max(8).optional().default([]),
+  rationale: z.string().trim().min(4),
+  improvementTip: z.string().trim().min(4),
+});
+export type DimensionDetail = z.infer<typeof DimensionDetailSchema>;
+
+export const DimensionDetailsMapSchema = z.object({
+  codeDepth: DimensionDetailSchema,
+  edgeAndFault: DimensionDetailSchema,
+  concurrencyPerf: DimensionDetailSchema,
+  architecture: DimensionDetailSchema,
+  jdAlignment: DimensionDetailSchema,
+});
+export type DimensionDetailsMap = z.infer<typeof DimensionDetailsMapSchema>;
+
 export const DiagnosticReportSchema = z.object({
   overallScore: z.number().int().min(0).max(100),
   dimensions: DimensionScoreSchema.optional(),
+  dimensionDetails: DimensionDetailsMapSchema.optional(),
   summary: z.string().trim().min(10),
   strengths: z.array(z.string().trim().min(4)).min(1).max(5),
   blindSpots: z.array(BlindSpotItemSchema).min(1).max(6),

@@ -201,6 +201,50 @@ export class InterviewService {
     return this.submitAnswerWithProgress(id, rawBody);
   }
 
+  async finishSessionEarly(id: string): Promise<InterviewSessionState> {
+    if (this.activeSessionLocks.has(id)) {
+      throw new RepoAnalyzerError(
+        ErrorCode.SESSION_BUSY,
+        '当前会话正在处理中，请稍候片刻再交卷。',
+        409,
+      );
+    }
+
+    this.activeSessionLocks.add(id);
+    try {
+      const session = await this.getSession(id);
+      if (session.status !== 'INTERVIEWING') {
+        throw new RepoAnalyzerError(
+          ErrorCode.INTERNAL_ERROR,
+          '该面试会话已结束，无法重复生成报告。',
+          409,
+        );
+      }
+
+      const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
+      if (answeredCount < 1) {
+        throw new RepoAnalyzerError(
+          ErrorCode.INTERNAL_ERROR,
+          '请至少完成 1 轮回答后再提前交卷生成诊断报告。',
+          409,
+        );
+      }
+
+      const { report, tokensUsed } = await this.generateReportWithVerification(session);
+      session.report = report;
+      session.reportMarkdown = formatReportMarkdown(session, report);
+      session.status = 'COMPLETED';
+      session.tokenUsed += tokensUsed;
+      session.updatedAt = new Date().toISOString();
+      this.telemetry?.addTokens(tokensUsed);
+      this.telemetry?.recordSessionCompleted();
+
+      return this.sessionStore.update(session);
+    } finally {
+      this.activeSessionLocks.delete(id);
+    }
+  }
+
   async submitAnswerWithProgress(
     id: string,
     rawBody: unknown,

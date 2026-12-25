@@ -47,8 +47,8 @@ export function buildEvaluationMessages(
   const system = [
     `你是一位资深${session.targetRole}面试评估官。请客观评估候选人对当前代码追问的回答深度，并决定下一步是继续深挖同一段代码还是切换下一个核心文件。`,
     SYSTEM_SECURITY_CLAUSE,
-    '输出 JSON Schema：{"depthScore": 1-5整数, "coveredPoints": string[](0-5条), "gapSummary": string, "action": "follow_up"|"next_topic", "referenceAnswerHint": string}',
-    '判定规则：若回答泛泛而谈、回避边界或 depthScore <= 3，优先输出 action="follow_up"；否则输出 "next_topic"。',
+    '输出 JSON Schema：{"depthScore": 1-5整数, "coveredPoints": string[](0-5条), "gapSummary": string, "action": "follow_up"|"next_topic", "referenceAnswerHint": string, "rubric": {"accuracy": 0-25整数, "edgeCases": 0-25整数, "depthAndTradeoff": 0-25整数, "clarity": 0-25整数, "totalScore": 0-100整数, "missingPoints": string[](0-5条), "scoreRationale": string}}',
+    '判定规则：rubric 四项分别评估“代码实现准确度 / 边界与容错 / 原理深度与取舍 / 表达结构与量化”，totalScore 等于四项之和。若回答泛泛而谈、回避边界或 depthScore <= 3，优先输出 action="follow_up"；否则输出 "next_topic"。',
   ].join('\n\n');
 
   const user = [
@@ -164,7 +164,7 @@ export function buildReportMessages(
     SYSTEM_SECURITY_CLAUSE,
     '真实性要求：严禁在 STAR 改写中编造未在对话或仓库中出现的百分比或量化数字（如“降低 60%”“提升 15%”）；若无真实数据，必须使用 `[填入实际指标]` 占位，且保持 concise 避免冗长推理。',
     '输出 JSON Schema：',
-    '{"overallScore": 0-100整数, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "summary": string, "strengths": string[](1-5条), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6条), "starRewrites": [{"title": string, "situation": string, "task": string, "action": string, "result": string, "markdown": string}](2-3条), "englishStarRewrites": [同 STAR 结构，英文表达，2条]}',
+    '{"overallScore": 0-100整数, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "dimensionDetails": {"codeDepth": {"score": 0-100, "grade": "S"|"A"|"B"|"C"|"D", "evidenceTurns": number[], "rationale": string, "improvementTip": string}, "edgeAndFault": 同结构, "concurrencyPerf": 同结构, "architecture": 同结构, "jdAlignment": 同结构}, "summary": string, "strengths": string[](1-5条), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6条), "starRewrites": [{"title": string, "situation": string, "task": string, "action": string, "result": string, "markdown": string}](2-3条), "englishStarRewrites": [同 STAR 结构，英文表达，2条]}',
   ].join('\n\n');
 
   const transcript = session.turns
@@ -215,13 +215,25 @@ export function formatReportMarkdown(
       ? [
           '## 五维能力评估',
           '',
-          '| 维度 | 分数 |',
-          '|---|---:|',
-          `| 代码理解深度 | ${report.dimensions.codeDepth} |`,
-          `| 边界与容错 | ${report.dimensions.edgeAndFault} |`,
-          `| 并发与性能 | ${report.dimensions.concurrencyPerf} |`,
-          `| 架构权衡表达 | ${report.dimensions.architecture} |`,
-          `| JD 匹配度 | ${report.dimensions.jdAlignment} |`,
+          ...(report.dimensionDetails
+            ? [
+                '| 维度 | 分数 | 等级 | 评分依据 | 提分动作 |',
+                '|---|---:|:---:|---|---|',
+                `| 代码理解深度 | ${report.dimensionDetails.codeDepth.score} | ${report.dimensionDetails.codeDepth.grade} | ${report.dimensionDetails.codeDepth.rationale} | ${report.dimensionDetails.codeDepth.improvementTip} |`,
+                `| 边界与容错 | ${report.dimensionDetails.edgeAndFault.score} | ${report.dimensionDetails.edgeAndFault.grade} | ${report.dimensionDetails.edgeAndFault.rationale} | ${report.dimensionDetails.edgeAndFault.improvementTip} |`,
+                `| 并发与性能 | ${report.dimensionDetails.concurrencyPerf.score} | ${report.dimensionDetails.concurrencyPerf.grade} | ${report.dimensionDetails.concurrencyPerf.rationale} | ${report.dimensionDetails.concurrencyPerf.improvementTip} |`,
+                `| 架构权衡表达 | ${report.dimensionDetails.architecture.score} | ${report.dimensionDetails.architecture.grade} | ${report.dimensionDetails.architecture.rationale} | ${report.dimensionDetails.architecture.improvementTip} |`,
+                `| JD 匹配度 | ${report.dimensionDetails.jdAlignment.score} | ${report.dimensionDetails.jdAlignment.grade} | ${report.dimensionDetails.jdAlignment.rationale} | ${report.dimensionDetails.jdAlignment.improvementTip} |`,
+              ]
+            : [
+                '| 维度 | 分数 |',
+                '|---|---:|',
+                `| 代码理解深度 | ${report.dimensions.codeDepth} |`,
+                `| 边界与容错 | ${report.dimensions.edgeAndFault} |`,
+                `| 并发与性能 | ${report.dimensions.concurrencyPerf} |`,
+                `| 架构权衡表达 | ${report.dimensions.architecture} |`,
+                `| JD 匹配度 | ${report.dimensions.jdAlignment} |`,
+              ]),
           '',
         ]
       : []),

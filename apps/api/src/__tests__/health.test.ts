@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { validateEnv } from '../config/env';
 import { HealthController } from '../health/health.controller';
+import { TelemetryService } from '../modules/observability/telemetry.service';
 
 describe('HealthController', () => {
-  it('returns ok status payload', () => {
-    const controller = new HealthController();
+  it('returns ok status payload with telemetry snapshot', () => {
+    const controller = new HealthController(TelemetryService.createForTesting(500_000));
     const res = controller.check();
     expect(res.status).toBe('ok');
     expect(res.service).toBe('codegrill-api');
-    expect(res.phase).toBe('phase-0');
+    expect(res.version).toBe('1.0.0');
+    expect(res.telemetry.sessionsCreated).toBe(0);
     expect(Number.isNaN(Date.parse(res.timestamp))).toBe(false);
   });
 });
@@ -18,6 +20,7 @@ describe('validateEnv', () => {
     const env = validateEnv({});
     expect(env.API_PORT).toBe(3001);
     expect(env.RATE_LIMIT_DAILY_IP).toBe(5);
+    expect(env.DAILY_TOKEN_BUDGET_ALERT).toBe(500_000);
     expect(env.LLM_FAST_MODEL).toBe('deepseek-chat');
   });
 

@@ -1,6 +1,7 @@
-import { CanActivate, ExecutionContext, HttpException, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, HttpException, Injectable, Optional } from '@nestjs/common';
 import type { Request } from 'express';
 import { ErrorCode, type ApiErrorPayload } from '@codegrill/shared';
+import { TelemetryService } from '../observability/telemetry.service';
 import { RateLimitService } from './rate-limit.service';
 
 function extractClientIp(req: Request): string {
@@ -18,7 +19,10 @@ function extractClientIp(req: Request): string {
 
 @Injectable()
 export class RateLimitGuard implements CanActivate {
-  constructor(private readonly rateLimit: RateLimitService) {}
+  constructor(
+    private readonly rateLimit: RateLimitService,
+    @Optional() private readonly telemetry?: TelemetryService,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<Request>();
@@ -26,6 +30,7 @@ export class RateLimitGuard implements CanActivate {
     const decision = await this.rateLimit.consumeInterviewQuota(clientIp);
 
     if (!decision.allowed) {
+      this.telemetry?.recordRateLimitBlocked();
       const payload: ApiErrorPayload = {
         code: ErrorCode.QUOTA_EXCEEDED,
         message: decision.reason ?? '请求过于频繁，已触发配额限制。',

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   CreateInterviewRequestSchema,
   DiagnosticReportSchema,
@@ -18,6 +18,7 @@ import {
   type TurnEvaluation,
 } from '@codegrill/shared';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
+import { TelemetryService } from '../observability/telemetry.service';
 import {
   RepoAnalyzerService,
   type AnalyzeProgressEvent,
@@ -58,6 +59,7 @@ export class InterviewService {
     private readonly repoAnalyzer: RepoAnalyzerService,
     private readonly llmClient: LlmClientService,
     private readonly sessionStore: SessionStoreService,
+    @Optional() private readonly telemetry?: TelemetryService,
   ) {}
 
   private attachSlice(session: InterviewSessionState, evidence: CodeEvidence): {
@@ -132,6 +134,9 @@ export class InterviewService {
     session.turns.push(turn);
     session.tokenUsed += tokensUsed;
     session.updatedAt = new Date().toISOString();
+
+    this.telemetry?.recordSessionCreated();
+    this.telemetry?.addTokens(tokensUsed);
 
     return this.sessionStore.create(session, clientIdHash);
   }
@@ -231,6 +236,7 @@ export class InterviewService {
     );
     activeTurn.evaluation = evaluation;
     session.tokenUsed += evalTokens;
+    this.telemetry?.addTokens(evalTokens);
 
     onEvent?.({
       type: 'turn_evaluated',
@@ -271,6 +277,7 @@ export class InterviewService {
       session.turns.push(turn);
       session.currentTurn = nextTurnIndex;
       session.tokenUsed += tokensUsed;
+      this.telemetry?.addTokens(tokensUsed);
     } else {
       onEvent?.({
         type: 'stage',
@@ -282,6 +289,8 @@ export class InterviewService {
       session.reportMarkdown = formatReportMarkdown(session, report);
       session.status = 'COMPLETED';
       session.tokenUsed += tokensUsed;
+      this.telemetry?.addTokens(tokensUsed);
+      this.telemetry?.recordSessionCompleted();
     }
 
     session.updatedAt = new Date().toISOString();
@@ -373,6 +382,7 @@ export class InterviewService {
 
         if (!validated.success) {
           lastError = validated.error.issues[0]?.message ?? 'JSON Schema 校验失败';
+          this.telemetry?.recordEvidenceRetry();
           continue;
         }
 
@@ -382,6 +392,7 @@ export class InterviewService {
         );
         if (!verified.valid) {
           lastError = verified.reason ?? '代码证据校验失败';
+          this.telemetry?.recordEvidenceRetry();
           continue;
         }
 
@@ -410,6 +421,7 @@ export class InterviewService {
         ? { evidence: options.previousTurn.evidence }
         : pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys);
     const { codeSnippet, codeSlice } = this.attachSlice(session, picked.evidence);
+    this.telemetry?.recordEvidenceFallback();
 
     return {
       turn: {

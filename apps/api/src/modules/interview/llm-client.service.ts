@@ -109,13 +109,18 @@ export class LlmClientService {
     return this.apiKey ? 'live' : 'mock';
   }
 
-  async generateJson(messages: ChatMessage[], tier: 'fast' | 'strong'): Promise<LlmJsonResult> {
+  async generateJson(
+    messages: ChatMessage[],
+    tier: 'fast' | 'strong',
+    timeoutMsOverride?: number,
+  ): Promise<LlmJsonResult> {
     if (!this.apiKey) {
       throw new Error('LLM_API_KEY is not configured');
     }
 
     const model = tier === 'strong' ? this.strongModel : this.fastModel;
-    const timeoutMs = tier === 'strong' ? STRONG_TIMEOUT_MS : FAST_TIMEOUT_MS;
+    const timeoutMs =
+      timeoutMsOverride ?? (tier === 'strong' ? STRONG_TIMEOUT_MS : FAST_TIMEOUT_MS);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 

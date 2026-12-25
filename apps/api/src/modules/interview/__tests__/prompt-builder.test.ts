@@ -71,9 +71,11 @@ describe('prompt-builder', () => {
     expect(qMsgs[0]?.content).toContain('不可信数据');
     expect(qMsgs[1]?.content).toContain('<untrusted_repo_content>');
     expect(qMsgs[1]?.content).toContain('</untrusted_repo_content>');
+    expect(qMsgs[1]?.content).toContain('FILE src/app.ts');
     expect(qMsgs[1]?.content).toContain('bad file');
 
     const rMsgs = buildReportMessages(BASE_SESSION);
+    expect(rMsgs[0]?.content).toContain('严禁在 STAR 改写中编造');
     expect(rMsgs[1]?.content).toContain('<untrusted_repo_content>');
     expect(rMsgs[1]?.content).toContain('</untrusted_repo_content>');
   });

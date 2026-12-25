@@ -451,7 +451,7 @@ export class InterviewService {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const messages = buildReportMessages(session, lastError);
-        const res = await this.llmClient.generateJson(messages, 'strong');
+        const res = await this.llmClient.generateJson(messages, 'strong', 150_000);
         tokensUsed += res.tokensUsed;
 
         const rawObj = extractJsonObject(res.rawJson);

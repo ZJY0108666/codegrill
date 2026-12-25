@@ -108,8 +108,23 @@ export function buildQuestionMessages(
       : []),
     '### 可引用代码证据索引（仅限从此处选择 evidence）',
     buildEvidenceIndexBlock(session),
+    '### 核心文件真实源码片段（务必基于实际实现提问，勿臆测函数体）',
+    (() => {
+      const targetFiles =
+        mode === 'follow_up' && opts.previousTurn
+          ? session.repoAnalysis.indexedFiles.filter(
+              (f) => f.path === opts.previousTurn?.evidence.filePath,
+            )
+          : session.repoAnalysis.indexedFiles.slice(0, 2);
+      const blocks = targetFiles.slice(0, 2).map((file) => {
+        const raw = (file.fullContent ?? file.previewSnippet).split(/\r?\n/).slice(0, 120);
+        const numbered = raw.map((line, i) => `${i + 1}: ${line}`).join('\n');
+        return `FILE ${file.path} (前 ${raw.length} 行):\n${numbered.slice(0, 3_000)}`;
+      });
+      return blocks.join('\n\n') || '（无源码片段）';
+    })(),
     '### Repo Map',
-    session.repoAnalysis.repoMap.slice(0, 4_500),
+    session.repoAnalysis.repoMap.slice(0, 3_500),
     '### 历史问答与评估',
     history || '（第 1 轮，暂无历史问答）',
     '</untrusted_repo_content>',
@@ -138,6 +153,7 @@ export function buildReportMessages(
   const system = [
     `你是一位资深${session.targetRole}面试评审专家。请基于本次 ${session.maxTurns} 轮真实代码追问与候选人回答，生成客观、严苛且可落地的中文诊断报告与简历 STAR 改写建议。`,
     SYSTEM_SECURITY_CLAUSE,
+    '真实性要求：严禁在 STAR 改写中编造未在对话或仓库中出现的百分比或量化数字（如“降低 60%”“提升 15%”）；若无真实数据，必须使用 `[填入实际指标]` 占位，且保持 concise 避免冗长推理。',
     '输出 JSON Schema：',
     '{"overallScore": 0-100整数, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "summary": string, "strengths": string[](1-5条), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6条), "starRewrites": [{"title": string, "situation": string, "task": string, "action": string, "result": string, "markdown": string}](2-3条), "englishStarRewrites": [同 STAR 结构，英文表达，2条]}',
   ].join('\n\n');

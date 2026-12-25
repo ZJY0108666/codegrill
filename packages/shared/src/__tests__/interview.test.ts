@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CodeEvidenceSchema,
+  CreateInterviewRequestSchema,
+  DiagnosticReportSchema,
+  InterviewQuestionSchema,
+} from '../schemas/interview';
+
+describe('interview schemas', () => {
+  it('validates CreateInterviewRequestSchema', () => {
+    const res = CreateInterviewRequestSchema.safeParse({
+      repoUrl: 'https://github.com/vercel/swr/',
+      jdText: '负责前端架构设计与性能优化，熟悉 React、TypeScript 与缓存状态管理。',
+      targetRole: 'frontend',
+    });
+    expect(res.success).toBe(true);
+    if (res.success) {
+      expect(res.data.repoUrl).toBe('https://github.com/vercel/swr');
+    }
+  });
+
+  it('rejects short JD and invalid line range in CodeEvidenceSchema', () => {
+    const badReq = CreateInterviewRequestSchema.safeParse({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '太短了',
+      targetRole: 'frontend',
+    });
+    expect(badReq.success).toBe(false);
+
+    const badEvidence = CodeEvidenceSchema.safeParse({
+      filePath: 'src/index.ts',
+      symbolName: 'useSWR',
+      startLine: 50,
+      endLine: 10,
+    });
+    expect(badEvidence.success).toBe(false);
+  });
+
+  it('validates structured question and diagnostic report schemas', () => {
+    const question = InterviewQuestionSchema.safeParse({
+      turnIndex: 1,
+      question: '你在 src/cache.ts 的 getCache 函数里如何处理并发请求竞态问题？',
+      intent: '考察前端并发请求去重与缓存一致性设计',
+      evidence: {
+        filePath: 'src/cache.ts',
+        symbolName: 'getCache',
+        startLine: 12,
+        endLine: 48,
+      },
+    });
+    expect(question.success).toBe(true);
+
+    const report = DiagnosticReportSchema.safeParse({
+      overallScore: 76,
+      summary: '核心数据结构实现清晰，但缺少异常边界与竞态处理说明。',
+      strengths: ['类型定义严谨，模块职责边界清晰'],
+      blindSpots: [
+        {
+          title: '缓存并发竞态缺少防重机制',
+          severity: 'high',
+          analysis: '同时发起多个相同 Key 请求时可能造成旧响应覆盖新响应。',
+          suggestion: '补充请求版本时间戳或 AbortController 取消逻辑。',
+          evidence: {
+            filePath: 'src/cache.ts',
+            symbolName: 'getCache',
+            startLine: 12,
+            endLine: 48,
+          },
+        },
+      ],
+      starRewrites: [
+        {
+          title: '缓存请求去重与一致性优化',
+          situation: '多组件并发订阅同一接口易触发重复请求',
+          task: '设计轻量缓存层降低冗余网络开销',
+          action: '实现基于 Key 的请求合并与失效重验机制',
+          result: '重复请求显著下降并避免陈旧数据覆盖',
+          markdown:
+            '- **缓存请求去重优化**：针对多组件并发订阅导致的重复请求问题，设计基于 Key 的请求合并机制。',
+        },
+        {
+          title: '静态类型契约收敛',
+          situation: '跨模块数据传递易出现运行时字段错误',
+          task: '建立统一的编译期与运行时校验链路',
+          action: '抽出共享 Schema 并统一边界解析逻辑',
+          result: '提升接口重构安全性并降低联调成本',
+          markdown: '- **类型契约收敛**：抽出共享校验 Schema，统一前后端接口边界解析。',
+        },
+      ],
+    });
+    expect(report.success).toBe(true);
+  });
+});

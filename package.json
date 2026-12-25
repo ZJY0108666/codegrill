@@ -1,0 +1,29 @@
+{
+  "name": "codegrill",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hardcore AI mock interviewer grounded in real public GitHub repositories.",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev:web": "pnpm --filter @codegrill/web dev",
+    "dev:api": "pnpm --filter @codegrill/api dev",
+    "build": "pnpm --filter @codegrill/shared build && pnpm --filter @codegrill/api build && pnpm --filter @codegrill/web build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md}\"",
+    "check-secrets": "node scripts/check-secrets.mjs",
+    "test": "pnpm -r test",
+    "verify": "pnpm typecheck && pnpm lint && pnpm check-secrets && pnpm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "eslint": "^9.21.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.0",
+    "vitest": "^3.0.7"
+  }
+}

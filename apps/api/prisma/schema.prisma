@@ -1,0 +1,88 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TargetRole {
+  frontend
+  backend
+  fullstack
+}
+
+enum SessionStatus {
+  PENDING_PARSE
+  PARSING
+  INTERVIEWING
+  GENERATING_REPORT
+  COMPLETED
+  FAILED
+}
+
+model RepoSnapshot {
+  id              String             @id @default(cuid())
+  owner           String
+  repo            String
+  commitSha       String
+  languageSummary Json
+  repoMap         String
+  indexedFiles    Json
+  expiresAt       DateTime
+  createdAt       DateTime           @default(now())
+  sessions        InterviewSession[]
+
+  @@unique([owner, repo, commitSha])
+  @@index([expiresAt])
+}
+
+model InterviewSession {
+  id                    String            @id @default(cuid())
+  repoSnapshotId        String
+  repoSnapshot          RepoSnapshot      @relation(fields: [repoSnapshotId], references: [id], onDelete: Cascade)
+  targetRole            TargetRole
+  jdText                String
+  status                SessionStatus     @default(PENDING_PARSE)
+  currentTurn           Int               @default(0)
+  maxTurns              Int               @default(6)
+  clientFingerprintHash String?
+  tokenUsed             Int               @default(0)
+  errorCode             String?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  turns                 InterviewTurn[]
+  report                DiagnosticReport?
+
+  @@index([status, createdAt])
+}
+
+model InterviewTurn {
+  id                 String           @id @default(cuid())
+  sessionId          String
+  session            InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  turnIndex          Int
+  evidenceJson       Json
+  questionText       String
+  intentText         String
+  userAnswer         String?
+  turnEvaluationJson Json?
+  createdAt          DateTime         @default(now())
+  answeredAt         DateTime?
+
+  @@unique([sessionId, turnIndex])
+}
+
+model DiagnosticReport {
+  id               String           @id @default(cuid())
+  sessionId        String           @unique
+  session          InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  overallScore     Int
+  summary          String
+  strengthsJson    Json
+  blindSpotsJson   Json
+  starRewritesJson Json
+  markdownCache    String
+  createdAt        DateTime         @default(now())
+}

@@ -349,10 +349,20 @@ export function InterviewWorkspace({
             {errorMessage && (
               <div
                 role="alert"
-                className="mb-3 flex items-start gap-2 rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                className="mb-3 flex items-center justify-between gap-2 rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
               >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-                <span>{errorMessage}</span>
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                  <span>{errorMessage}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleSubmit()}
+                  disabled={isStreaming}
+                  className="shrink-0 rounded border border-rose-400/50 px-2 py-0.5 font-mono text-[11px] text-rose-100 hover:bg-rose-500/20 disabled:opacity-50"
+                >
+                  重试本轮
+                </button>
               </div>
             )}
 

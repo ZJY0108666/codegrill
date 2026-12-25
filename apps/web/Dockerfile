@@ -29,4 +29,5 @@ COPY --from=builder /app/apps/web/next.config.ts ./apps/web/next.config.ts
 COPY --from=builder /app/apps/web/node_modules ./apps/web/node_modules
 USER node
 EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD wget -qO- http://127.0.0.1:3000/ || exit 1
 CMD ["pnpm", "--filter", "@codegrill/web", "start"]

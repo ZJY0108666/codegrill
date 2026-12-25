@@ -111,4 +111,57 @@ describe('interview schemas', () => {
     expect(parsed.maxTurns).toBe(6);
     expect(parsed.focusNote).toBe('');
   });
+
+  it('validates optional 5-dimension scores and English STAR rewrites on DiagnosticReportSchema', () => {
+    const res = DiagnosticReportSchema.safeParse({
+      overallScore: 84,
+      dimensions: {
+        codeDepth: 86,
+        edgeAndFault: 78,
+        concurrencyPerf: 80,
+        architecture: 85,
+        jdAlignment: 90,
+      },
+      summary: '整体实现清晰，建议补充并发压测数据。',
+      strengths: ['模块化清晰且边界严谨'],
+      blindSpots: [
+        {
+          title: '缺乏超时熔断指标',
+          severity: 'medium',
+          analysis: '未量化重试退避策略。',
+          suggestion: '补充指数退避与 P95 监控。',
+          evidence: { filePath: 'src/index.ts', symbolName: 'run', startLine: 1, endLine: 20 },
+        },
+      ],
+      starRewrites: [
+        {
+          title: '优化 1',
+          situation: 'S11111',
+          task: 'T11111',
+          action: 'A11111',
+          result: 'R11111',
+          markdown: '- **优化 1**：量化效果。',
+        },
+        {
+          title: '优化 2',
+          situation: 'S22222',
+          task: 'T22222',
+          action: 'A22222',
+          result: 'R22222',
+          markdown: '- **优化 2**：稳定性加固。',
+        },
+      ],
+      englishStarRewrites: [
+        {
+          title: 'Cache Deduplication',
+          situation: 'Concurrent reads triggered duplicate requests.',
+          task: 'Reduce redundant upstream calls.',
+          action: 'Implemented keyed in-flight request deduplication.',
+          result: 'Lowered redundant load under burst traffic.',
+          markdown: '- **Cache Deduplication**: Built keyed request deduplication.',
+        },
+      ],
+    });
+    expect(res.success).toBe(true);
+  });
 });

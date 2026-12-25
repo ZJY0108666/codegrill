@@ -79,6 +79,32 @@ export const InterviewSessionSummarySchema = z.object({
 });
 export type InterviewSessionSummary = z.infer<typeof InterviewSessionSummarySchema>;
 
+export const SharedTurnSummarySchema = z.object({
+  turnIndex: z.number().int().min(1),
+  question: z.string().trim().min(1),
+  intent: z.string().trim().min(1),
+  evidence: CodeEvidenceSchema,
+  isFollowUp: z.boolean().optional(),
+  evaluation: TurnEvaluationSchema.optional(),
+});
+export type SharedTurnSummary = z.infer<typeof SharedTurnSummarySchema>;
+
+export const SharedReportPayloadSchema = z.object({
+  id: z.string().trim().min(1),
+  owner: z.string().trim().min(1),
+  repo: z.string().trim().min(1),
+  commitSha: z.string().trim().min(7),
+  targetRole: TargetRoleSchema,
+  strictness: InterviewStrictnessSchema,
+  maxTurns: z.number().int().min(1),
+  llmMode: LlmModeSchema,
+  report: DiagnosticReportSchema,
+  reportMarkdown: z.string(),
+  turns: z.array(SharedTurnSummarySchema),
+  createdAt: z.string(),
+});
+export type SharedReportPayload = z.infer<typeof SharedReportPayloadSchema>;
+
 export type SseInterviewStage =
   | 'evaluating_answer'
   | 'selecting_evidence'

@@ -81,11 +81,22 @@ export const StarRewriteSchema = z.object({
 });
 export type StarRewrite = z.infer<typeof StarRewriteSchema>;
 
+export const DimensionScoreSchema = z.object({
+  codeDepth: z.number().int().min(0).max(100),
+  edgeAndFault: z.number().int().min(0).max(100),
+  concurrencyPerf: z.number().int().min(0).max(100),
+  architecture: z.number().int().min(0).max(100),
+  jdAlignment: z.number().int().min(0).max(100),
+});
+export type DimensionScore = z.infer<typeof DimensionScoreSchema>;
+
 export const DiagnosticReportSchema = z.object({
   overallScore: z.number().int().min(0).max(100),
+  dimensions: DimensionScoreSchema.optional(),
   summary: z.string().trim().min(10),
   strengths: z.array(z.string().trim().min(4)).min(1).max(5),
   blindSpots: z.array(BlindSpotItemSchema).min(1).max(6),
   starRewrites: z.array(StarRewriteSchema).min(2).max(3),
+  englishStarRewrites: z.array(StarRewriteSchema).max(3).optional(),
 });
 export type DiagnosticReport = z.infer<typeof DiagnosticReportSchema>;

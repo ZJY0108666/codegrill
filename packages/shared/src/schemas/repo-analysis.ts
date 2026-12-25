@@ -39,6 +39,28 @@ export const CodeSymbolSchema = z
   });
 export type CodeSymbol = z.infer<typeof CodeSymbolSchema>;
 
+export const CodeLineSchema = z.object({
+  lineNumber: z.number().int().positive(),
+  content: z.string(),
+});
+export type CodeLine = z.infer<typeof CodeLineSchema>;
+
+export const CodeSliceSchema = z
+  .object({
+    startLine: z.number().int().positive(),
+    endLine: z.number().int().positive(),
+    highlightStart: z.number().int().positive(),
+    highlightEnd: z.number().int().positive(),
+    totalLines: z.number().int().positive(),
+    lines: z.array(CodeLineSchema),
+    githubUrl: z.string().url(),
+  })
+  .refine((s) => s.endLine >= s.startLine, {
+    message: 'endLine 必须大于或等于 startLine。',
+    path: ['endLine'],
+  });
+export type CodeSlice = z.infer<typeof CodeSliceSchema>;
+
 export const IndexedFileSchema = z.object({
   path: z.string().trim().min(1),
   language: SupportedLanguageSchema,
@@ -48,6 +70,7 @@ export const IndexedFileSchema = z.object({
   scoreReasons: z.array(z.string()),
   symbols: z.array(CodeSymbolSchema),
   previewSnippet: z.string(),
+  fullContent: z.string().optional(),
 });
 export type IndexedFile = z.infer<typeof IndexedFileSchema>;
 

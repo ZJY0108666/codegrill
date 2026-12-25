@@ -4,7 +4,14 @@ import { PublicGitHubUrlSchema } from './github';
 export const TargetRoleSchema = z.enum(['frontend', 'backend', 'fullstack']);
 export type TargetRole = z.infer<typeof TargetRoleSchema>;
 
-export const MAX_INTERVIEW_TURNS = 6;
+export const InterviewStrictnessSchema = z.enum(['gentle', 'standard', 'pressure']);
+export type InterviewStrictness = z.infer<typeof InterviewStrictnessSchema>;
+
+export const InterviewRoundsSchema = z.union([z.literal(4), z.literal(6), z.literal(8)]);
+export type InterviewRounds = z.infer<typeof InterviewRoundsSchema>;
+
+export const DEFAULT_INTERVIEW_TURNS = 6;
+export const MAX_INTERVIEW_TURNS = 8;
 
 export const CreateInterviewRequestSchema = z.object({
   repoUrl: PublicGitHubUrlSchema,
@@ -14,6 +21,14 @@ export const CreateInterviewRequestSchema = z.object({
     .min(20, '目标岗位 JD 至少需要 20 个字符，以便提取考察重点。')
     .max(8_000, '目标岗位 JD 不能超过 8,000 个字符。'),
   targetRole: TargetRoleSchema,
+  strictness: InterviewStrictnessSchema.optional().default('standard'),
+  maxTurns: InterviewRoundsSchema.optional().default(DEFAULT_INTERVIEW_TURNS),
+  focusNote: z
+    .string()
+    .trim()
+    .max(500, '自述与重点考察方向不能超过 500 个字符。')
+    .optional()
+    .default(''),
 });
 export type CreateInterviewRequest = z.infer<typeof CreateInterviewRequestSchema>;
 
@@ -29,6 +44,15 @@ export const CodeEvidenceSchema = z
     path: ['endLine'],
   });
 export type CodeEvidence = z.infer<typeof CodeEvidenceSchema>;
+
+export const TurnEvaluationSchema = z.object({
+  depthScore: z.number().int().min(1).max(5),
+  coveredPoints: z.array(z.string().trim().min(1)).max(5),
+  gapSummary: z.string().trim().min(2),
+  action: z.enum(['follow_up', 'next_topic']),
+  referenceAnswerHint: z.string().trim().min(5),
+});
+export type TurnEvaluation = z.infer<typeof TurnEvaluationSchema>;
 
 export const InterviewQuestionSchema = z.object({
   turnIndex: z.number().int().min(1).max(MAX_INTERVIEW_TURNS),

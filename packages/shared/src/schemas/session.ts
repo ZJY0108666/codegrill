@@ -1,6 +1,13 @@
 import { z } from 'zod';
-import { CodeEvidenceSchema, DiagnosticReportSchema, TargetRoleSchema } from './interview';
-import { RepoAnalysisResultSchema } from './repo-analysis';
+import {
+  CodeEvidenceSchema,
+  DiagnosticReportSchema,
+  InterviewStrictnessSchema,
+  TargetRoleSchema,
+  TurnEvaluationSchema,
+  type TurnEvaluation,
+} from './interview';
+import { CodeSliceSchema, RepoAnalysisResultSchema } from './repo-analysis';
 
 export const SessionStatusSchema = z.enum(['INTERVIEWING', 'COMPLETED', 'FAILED']);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
@@ -23,8 +30,11 @@ export const InterviewTurnRecordSchema = z.object({
   intent: z.string().trim().min(1),
   evidence: CodeEvidenceSchema,
   codeSnippet: z.string(),
+  codeSlice: CodeSliceSchema.optional(),
+  isFollowUp: z.boolean().optional().default(false),
   userAnswer: z.string().optional(),
   turnFeedback: z.string().optional(),
+  evaluation: TurnEvaluationSchema.optional(),
   answeredAt: z.string().optional(),
 });
 export type InterviewTurnRecord = z.infer<typeof InterviewTurnRecordSchema>;
@@ -35,6 +45,8 @@ export const InterviewSessionStateSchema = z.object({
   repo: z.string().trim().min(1),
   commitSha: z.string().trim().min(7),
   targetRole: TargetRoleSchema,
+  strictness: InterviewStrictnessSchema,
+  focusNote: z.string(),
   jdText: z.string(),
   status: SessionStatusSchema,
   currentTurn: z.number().int().min(1),
@@ -50,7 +62,16 @@ export const InterviewSessionStateSchema = z.object({
 });
 export type InterviewSessionState = z.infer<typeof InterviewSessionStateSchema>;
 
+export type SseInterviewStage =
+  | 'evaluating_answer'
+  | 'selecting_evidence'
+  | 'verifying_evidence'
+  | 'generating_question'
+  | 'generating_report';
+
 export type SseInterviewEvent =
+  | { type: 'stage'; stage: SseInterviewStage; message: string }
+  | { type: 'turn_evaluated'; turnIndex: number; evaluation: TurnEvaluation }
   | { type: 'turn_chunk'; turnIndex: number; delta: string }
   | { type: 'turn_ready'; session: InterviewSessionState }
   | { type: 'report_ready'; session: InterviewSessionState }

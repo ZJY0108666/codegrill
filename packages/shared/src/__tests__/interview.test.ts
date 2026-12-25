@@ -100,4 +100,15 @@ describe('interview schemas', () => {
       }).success,
     ).toBe(true);
   });
+
+  it('applies Sprint 1 defaults for strictness, maxTurns, and focusNote', () => {
+    const parsed = CreateInterviewRequestSchema.parse({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端核心架构与性能优化，熟悉 React、TypeScript 与缓存机制。',
+      targetRole: 'frontend',
+    });
+    expect(parsed.strictness).toBe('standard');
+    expect(parsed.maxTurns).toBe(6);
+    expect(parsed.focusNote).toBe('');
+  });
 });

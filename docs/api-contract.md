@@ -41,7 +41,7 @@ All non-2xx REST responses return `ApiErrorPayload`:
 | Code | Typical HTTP Status | Description |
 |---|---:|---|
 | `INVALID_REPO_URL` | `400` / `404` | Invalid URL/body parameters, or session not found. |
-| `REPO_TOO_LARGE` | `413` / `422` | Repository exceeds size (`51,200 KB`) or file count (`3,000`) hard gates. |
+| `REPO_TOO_LARGE` | `413` / `422` | Repository exceeds size (`204,800 KB` / 200 MB) or file count (`10,000`) hard gates. |
 | `UNSUPPORTED_REPO` | `422` | Empty or documentation-only repository with no analyzable source files. |
 | `GITHUB_RATE_LIMITED` | `429` / `503` | Upstream GitHub API quota exhausted. |
 | `QUOTA_EXCEEDED` | `429` / `503` | Local daily IP/global quota exceeded (`429`), or Redis unavailable in production fail-closed mode (`503`). |

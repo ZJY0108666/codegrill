@@ -154,7 +154,7 @@ export class GitHubClientService {
     if (sizeKb > REPO_LIMITS.maxSizeKb) {
       throw new RepoAnalyzerError(
         ErrorCode.REPO_TOO_LARGE,
-        `仓库体积为 ${Math.round(sizeKb / 1024)}MB，超出 MVP 限制（≤ ${REPO_LIMITS.maxSizeKb / 1024}MB）。`,
+        `仓库体积为 ${Math.round(sizeKb / 1024)}MB，超出限制（≤ ${REPO_LIMITS.maxSizeKb / 1024}MB）。`,
         413,
         { sizeKb, maxSizeKb: REPO_LIMITS.maxSizeKb },
       );
@@ -207,7 +207,7 @@ export class GitHubClientService {
     if (data.truncated || blobs.length > REPO_LIMITS.maxFiles) {
       throw new RepoAnalyzerError(
         ErrorCode.REPO_TOO_LARGE,
-        `仓库文件总数超过 MVP 限制（≤ ${REPO_LIMITS.maxFiles} 个文件），请改用核心子项目。`,
+        `仓库文件总数超过限制（≤ ${REPO_LIMITS.maxFiles} 个文件），请改用核心子项目。`,
         413,
         { fileCount: blobs.length, maxFiles: REPO_LIMITS.maxFiles, truncated: Boolean(data.truncated) },
       );

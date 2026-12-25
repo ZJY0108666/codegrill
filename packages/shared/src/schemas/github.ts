@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { ErrorCode } from './errors';
 
 export const REPO_LIMITS = {
-  maxSizeKb: 51_200, // 50 MB
-  maxFiles: 3_000,
-  maxFileBytes: 204_800, // 200 KB per file
+  maxSizeKb: 204_800, // 200 MB
+  maxFiles: 10_000,
+  maxFileBytes: 512_000, // 500 KB per file
   maxRepoMapTokens: 4_000,
   maxTurnContextTokens: 16_000,
 } as const;

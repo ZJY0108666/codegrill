@@ -48,7 +48,7 @@ describe('parsePublicGitHubUrl', () => {
   it('works with PublicGitHubUrlSchema and exposes repo limits', () => {
     const parsed = PublicGitHubUrlSchema.parse('https://github.com/pallets/flask/');
     expect(parsed).toBe('https://github.com/pallets/flask');
-    expect(REPO_LIMITS.maxSizeKb).toBe(51_200);
-    expect(REPO_LIMITS.maxFiles).toBe(3_000);
+    expect(REPO_LIMITS.maxSizeKb).toBe(204_800);
+    expect(REPO_LIMITS.maxFiles).toBe(10_000);
   });
 });

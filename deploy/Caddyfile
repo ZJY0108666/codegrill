@@ -1,0 +1,14 @@
+{$CODEGRILL_DOMAIN::80} {
+	encode gzip
+
+	# Disable response buffering for SSE streaming endpoints
+	handle /api/* {
+		reverse_proxy api:3001 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

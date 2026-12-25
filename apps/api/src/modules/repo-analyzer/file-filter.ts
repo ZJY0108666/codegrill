@@ -200,9 +200,15 @@ export function filterTreeFiles(entries: GitHubTreeEntry[]): FilteredTreeResult 
     }
   }
 
+  const sortedManifests = [...manifestFiles].sort((a, b) => {
+    const depthDiff = a.path.split('/').length - b.path.split('/').length;
+    if (depthDiff !== 0) return depthDiff;
+    return a.path.localeCompare(b.path);
+  });
+
   return {
     sourceFiles,
-    manifestFiles: manifestFiles.slice(0, 6),
+    manifestFiles: sortedManifests.slice(0, 6),
     readmeFile,
     languageSummary,
     filteredCount: sourceFiles.length + manifestFiles.length + (readmeFile ? 1 : 0),

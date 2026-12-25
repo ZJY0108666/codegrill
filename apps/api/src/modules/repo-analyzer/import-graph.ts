@@ -83,6 +83,31 @@ export function extractImports(language: SupportedLanguage, content: string): st
     while ((m = javaRegex.exec(content)) !== null) {
       if (m[1]) specs.add(m[1]);
     }
+  } else if (language === 'rust') {
+    const useRegex = /^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+(crate|super)::([A-Za-z0-9_:{},\s*]+);/gm;
+    const modRegex = /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/gm;
+    let m: RegExpExecArray | null;
+    while ((m = useRegex.exec(content)) !== null) {
+      const root = m[1];
+      const rest = (m[2] ?? '').trim();
+      if (!root || !rest) continue;
+      if (rest.includes('{')) {
+        const braceStart = rest.indexOf('{');
+        const prefix = rest.slice(0, braceStart).replace(/::$/, '');
+        const inner = rest.slice(braceStart + 1, rest.lastIndexOf('}'));
+        for (const item of inner.split(',')) {
+          const leaf = item.trim().split(/\s+as\s+/)[0]?.trim();
+          if (!leaf || leaf === 'self' || leaf === '*') continue;
+          specs.add(prefix ? `${root}::${prefix}::${leaf}` : `${root}::${leaf}`);
+        }
+      } else {
+        const cleaned = rest.split(/\s+as\s+/)[0]?.trim();
+        if (cleaned) specs.add(`${root}::${cleaned}`);
+      }
+    }
+    while ((m = modRegex.exec(content)) !== null) {
+      if (m[1]) specs.add(`mod:${m[1]}`);
+    }
   }
 
   return Array.from(specs);
@@ -132,6 +157,58 @@ function resolveInternalTarget(
       (p) => p !== fromFile.path && stripExtension(p).endsWith(`/${className}`),
     );
     return hit ?? null;
+  }
+
+  if (fromFile.language === 'rust') {
+    if (specifier.startsWith('mod:')) {
+      const modName = specifier.slice(4);
+      if (!modName) return null;
+      const fromDir = dirnamePosix(fromFile.path);
+      const sibling = normalizePosix(fromDir ? `${fromDir}/${modName}` : modName);
+      const exact = strippedMap.get(sibling) ?? strippedMap.get(`${sibling}/mod`);
+      if (exact && exact !== fromFile.path) return exact;
+      const hit = allPaths.find(
+        (p) =>
+          p !== fromFile.path &&
+          (stripExtension(p).endsWith(`/${modName}`) ||
+            stripExtension(p).endsWith(`/${modName}/mod`)),
+      );
+      return hit ?? null;
+    }
+
+    if (specifier.startsWith('crate::') || specifier.startsWith('super::')) {
+      const isSuper = specifier.startsWith('super::');
+      const rawSegs = specifier
+        .slice(isSuper ? 'super::'.length : 'crate::'.length)
+        .split('::')
+        .filter((s) => s && s !== '*' && s !== 'self');
+      for (let len = rawSegs.length; len >= 1; len -= 1) {
+        const candidateRel = rawSegs.slice(0, len).join('/');
+        if (isSuper) {
+          const fromDir = dirnamePosix(fromFile.path);
+          const parentDir = dirnamePosix(fromDir);
+          const baseCandidates = [
+            normalizePosix(fromDir ? `${fromDir}/${candidateRel}` : candidateRel),
+            normalizePosix(parentDir ? `${parentDir}/${candidateRel}` : candidateRel),
+          ];
+          for (const base of baseCandidates) {
+            const direct = strippedMap.get(base) ?? strippedMap.get(`${base}/mod`);
+            if (direct && direct !== fromFile.path) return direct;
+          }
+        }
+        const hit = allPaths.find((p) => {
+          if (p === fromFile.path) return false;
+          const stripped = stripExtension(p);
+          return (
+            stripped === candidateRel ||
+            stripped.endsWith(`/${candidateRel}`) ||
+            stripped.endsWith(`/${candidateRel}/mod`)
+          );
+        });
+        if (hit) return hit;
+      }
+    }
+    return null;
   }
 
   return null;

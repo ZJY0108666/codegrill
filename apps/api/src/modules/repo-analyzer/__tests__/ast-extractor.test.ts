@@ -86,6 +86,48 @@ describe('ast-extractor', () => {
     ]);
   });
 
+  it('extracts Rust struct, enum, trait, function, and impl method symbols', () => {
+    const rsCode = [
+      '#[derive(Debug)]',
+      'pub struct CacheEntry {',
+      '    pub key: String,',
+      '}',
+      '',
+      'pub enum CacheError {',
+      '    NotFound,',
+      '}',
+      '',
+      'pub trait Store {',
+      '    fn get(&self, key: &str) -> Option<String>;',
+      '}',
+      '',
+      'pub async fn init_store() -> bool {',
+      '    true',
+      '}',
+      '',
+      'impl CacheEntry {',
+      '    pub fn new(key: String) -> Self {',
+      '        Self { key }',
+      '    }',
+      '',
+      '    fn key_len(&self) -> usize {',
+      '        self.key.len()',
+      '    }',
+      '}',
+    ].join('\n');
+
+    const symbols = extractSymbols('src/cache.rs', 'rust', rsCode);
+    expect(symbols.map((s) => `${s.kind}:${s.name}:L${s.startLine}-L${s.endLine}`)).toEqual([
+      'struct:CacheEntry:L2-L4',
+      'type:CacheError:L6-L8',
+      'interface:Store:L10-L12',
+      'method:Store.get:L11-L11',
+      'function:init_store:L14-L16',
+      'method:CacheEntry.new:L19-L21',
+      'method:CacheEntry.key_len:L23-L25',
+    ]);
+  });
+
   it('enforces the 4,000-token hard cap when building Repo Map for large inputs', () => {
     const manyFiles = Array.from({ length: 12 }, (_, fileIdx) => ({
       path: `src/module_${fileIdx}/very_long_service_name.ts`,

@@ -330,6 +330,115 @@ function extractJavaSymbols(content: string): CodeSymbol[] {
   return symbols;
 }
 
+function extractRustSymbols(content: string): CodeSymbol[] {
+  const lines = content.split(/\r?\n/);
+  const symbols: CodeSymbol[] = [];
+  let currentScope: string | null = null;
+  let currentScopeEndLine = -1;
+  let currentScopeExported = false;
+
+  for (let i = 0; i < lines.length && symbols.length < MAX_SYMBOLS_PER_FILE; i += 1) {
+    const lineNum = i + 1;
+    if (currentScope && lineNum > currentScopeEndLine) {
+      currentScope = null;
+      currentScopeEndLine = -1;
+      currentScopeExported = false;
+    }
+
+    const line = lines[i] ?? '';
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*') || trimmed.startsWith('#[')) {
+      continue;
+    }
+
+    const implMatch =
+      /^impl(?:<[^>]+>)?\s+(?:[A-Za-z0-9_:]+\s*(?:<[^>]+>)?\s+for\s+)?([A-Za-z_][A-Za-z0-9_]*)/.exec(
+        trimmed,
+      );
+    if (implMatch && trimmed.includes('{')) {
+      currentScope = implMatch[1] ?? null;
+      currentScopeEndLine = findBraceBlockEnd(lines, i);
+      currentScopeExported = false;
+      continue;
+    }
+
+    const structMatch = /^(pub(?:\([^)]*\))?\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(trimmed);
+    if (structMatch) {
+      const name = structMatch[2];
+      if (!name) continue;
+      const endLine = trimmed.includes('{') ? findBraceBlockEnd(lines, i) : lineNum;
+      symbols.push({
+        name,
+        kind: 'struct',
+        signature: compactSignature(trimmed.replace(/\s*\{$/, '')),
+        startLine: lineNum,
+        endLine,
+        exported: Boolean(structMatch[1]),
+      });
+      continue;
+    }
+
+    const enumMatch = /^(pub(?:\([^)]*\))?\s+)?enum\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(trimmed);
+    if (enumMatch) {
+      const name = enumMatch[2];
+      if (!name) continue;
+      const endLine = trimmed.includes('{') ? findBraceBlockEnd(lines, i) : lineNum;
+      symbols.push({
+        name,
+        kind: 'type',
+        signature: compactSignature(trimmed.replace(/\s*\{$/, '')),
+        startLine: lineNum,
+        endLine,
+        exported: Boolean(enumMatch[1]),
+      });
+      continue;
+    }
+
+    const traitMatch = /^(pub(?:\([^)]*\))?\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(trimmed);
+    if (traitMatch) {
+      const name = traitMatch[2];
+      if (!name) continue;
+      const endLine = trimmed.includes('{') ? findBraceBlockEnd(lines, i) : lineNum;
+      const exported = Boolean(traitMatch[1]);
+      symbols.push({
+        name,
+        kind: 'interface',
+        signature: compactSignature(trimmed.replace(/\s*\{$/, '')),
+        startLine: lineNum,
+        endLine,
+        exported,
+      });
+      if (trimmed.includes('{')) {
+        currentScope = name;
+        currentScopeEndLine = endLine;
+        currentScopeExported = exported;
+      }
+      continue;
+    }
+
+    const fnMatch =
+      /^(pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(/.exec(
+        trimmed,
+      );
+    if (fnMatch) {
+      const fnName = fnMatch[2];
+      if (!fnName) continue;
+      const endLine = trimmed.includes('{') ? findBraceBlockEnd(lines, i) : lineNum;
+      const isMethod = Boolean(currentScope && lineNum <= currentScopeEndLine);
+      symbols.push({
+        name: isMethod && currentScope ? `${currentScope}.${fnName}` : fnName,
+        kind: isMethod ? 'method' : 'function',
+        signature: compactSignature(trimmed.replace(/\s*\{$/, '')),
+        startLine: lineNum,
+        endLine,
+        exported: Boolean(fnMatch[1]) || (isMethod && currentScopeExported),
+      });
+    }
+  }
+
+  return symbols;
+}
+
 export function extractSymbols(
   filePath: string,
   language: SupportedLanguage,
@@ -349,6 +458,9 @@ export function extractSymbols(
   }
   if (language === 'java') {
     return extractJavaSymbols(content);
+  }
+  if (language === 'rust') {
+    return extractRustSymbols(content);
   }
   return [];
 }

@@ -4,7 +4,7 @@ import { ErrorCode, type ApiErrorPayload } from '@codegrill/shared';
 import { TelemetryService } from '../observability/telemetry.service';
 import { RateLimitService } from './rate-limit.service';
 
-function extractClientIp(req: Request): string {
+export function extractClientIp(req: Request): string {
   const forwarded = req.headers['x-forwarded-for'];
   if (typeof forwarded === 'string' && forwarded.trim()) {
     const first = forwarded.split(',')[0]?.trim();

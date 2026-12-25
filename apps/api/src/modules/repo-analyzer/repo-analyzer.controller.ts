@@ -1,5 +1,6 @@
-import { Body, Controller, HttpCode, HttpException, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, HttpException, Post, UseGuards } from '@nestjs/common';
 import { ErrorCode, type ApiErrorPayload, type RepoAnalysisResult } from '@codegrill/shared';
+import { AnalyzeRateLimitGuard } from '../rate-limit/analyze-rate-limit.guard';
 import { RepoAnalyzerError } from './repo-analyzer.errors';
 import { RepoAnalyzerService } from './repo-analyzer.service';
 
@@ -8,6 +9,7 @@ export class RepoAnalyzerController {
   constructor(private readonly analyzer: RepoAnalyzerService) {}
 
   @Post('analyze')
+  @UseGuards(AnalyzeRateLimitGuard)
   @HttpCode(200)
   async analyze(@Body() body: unknown): Promise<RepoAnalysisResult> {
     try {

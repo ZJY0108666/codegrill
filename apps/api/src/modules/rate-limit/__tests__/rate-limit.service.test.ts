@@ -87,4 +87,33 @@ describe('RateLimitService', () => {
     expect(first.globalCount).toBe(1);
     expect(expire).toHaveBeenCalledTimes(2);
   });
+
+  it('enforces 4x analyze quota bucket independently and fails closed in production', async () => {
+    const service = RateLimitService.createForTesting({
+      nodeEnv: 'test',
+      dailyIpLimit: 1,
+      dailyGlobalLimit: 2,
+    });
+
+    // Interview quota allows 1/day/IP; analyze quota allows 4/day/IP independently.
+    expect((await service.consumeInterviewQuota('203.0.113.5')).allowed).toBe(true);
+    expect((await service.consumeInterviewQuota('203.0.113.5')).allowed).toBe(false);
+
+    for (let i = 0; i < 4; i += 1) {
+      expect((await service.consumeAnalyzeQuota('203.0.113.5')).allowed).toBe(true);
+    }
+    const analyzeBlocked = await service.consumeAnalyzeQuota('203.0.113.5');
+    expect(analyzeBlocked.allowed).toBe(false);
+    expect(analyzeBlocked.reason).toContain('仓库解析');
+
+    const prodNoRedis = RateLimitService.createForTesting({
+      nodeEnv: 'production',
+      dailyIpLimit: 5,
+      dailyGlobalLimit: 200,
+      client: null,
+    });
+    const closed = await prodNoRedis.consumeAnalyzeQuota('203.0.113.5');
+    expect(closed.allowed).toBe(false);
+    expect(closed.failClosed).toBe(true);
+  });
 });

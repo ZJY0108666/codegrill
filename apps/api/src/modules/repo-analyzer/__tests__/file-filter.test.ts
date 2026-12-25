@@ -36,4 +36,22 @@ describe('file-filter', () => {
     expect(isReadmeFile('README.md')).toBe(true);
     expect(isReadmeFile('docs/README.md')).toBe(false);
   });
+
+  it('sorts manifest files by shallowest directory depth before truncating to 6', () => {
+    const result = filterTreeFiles([
+      { path: 'apps/web/package.json', type: 'blob', size: 300, sha: '1' },
+      { path: 'apps/api/package.json', type: 'blob', size: 300, sha: '2' },
+      { path: 'packages/a/package.json', type: 'blob', size: 300, sha: '3' },
+      { path: 'packages/b/package.json', type: 'blob', size: 300, sha: '4' },
+      { path: 'packages/c/package.json', type: 'blob', size: 300, sha: '5' },
+      { path: 'packages/d/package.json', type: 'blob', size: 300, sha: '6' },
+      { path: 'packages/e/package.json', type: 'blob', size: 300, sha: '7' },
+      { path: 'package.json', type: 'blob', size: 500, sha: '8' },
+      { path: 'Cargo.toml', type: 'blob', size: 500, sha: '9' },
+    ]);
+
+    expect(result.manifestFiles).toHaveLength(6);
+    expect(result.manifestFiles[0]?.path).toBe('Cargo.toml');
+    expect(result.manifestFiles[1]?.path).toBe('package.json');
+  });
 });

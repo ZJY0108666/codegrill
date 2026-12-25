@@ -109,19 +109,20 @@ export class RateLimitService implements OnModuleDestroy {
     return count;
   }
 
-  async consumeInterviewQuota(clientIp: string): Promise<RateLimitDecision> {
-    const dateKey = getUtcDateKey();
-    const ipHash = hashClientIp(clientIp);
-    const ipKey = `codegrill:quota:ip:${dateKey}:${ipHash}`;
-    const globalKey = `codegrill:quota:global:${dateKey}`;
-
+  private async consumeQuotaBucket(options: {
+    ipKey: string;
+    globalKey: string;
+    ipLimit: number;
+    globalLimit: number;
+    label: string;
+  }): Promise<RateLimitDecision> {
     let ipCount: number;
     let globalCount: number;
 
     if (this.redis) {
       try {
-        ipCount = await this.atomicIncrWithTtl(ipKey);
-        globalCount = await this.atomicIncrWithTtl(globalKey);
+        ipCount = await this.atomicIncrWithTtl(options.ipKey);
+        globalCount = await this.atomicIncrWithTtl(options.globalKey);
       } catch {
         this.redisConnected = false;
         if (this.nodeEnv === 'production') {
@@ -131,8 +132,8 @@ export class RateLimitService implements OnModuleDestroy {
             reason: '限流服务暂不可用，为保护成本已触发安全熔断。',
           };
         }
-        ipCount = this.memoryIncr(ipKey);
-        globalCount = this.memoryIncr(globalKey);
+        ipCount = this.memoryIncr(options.ipKey);
+        globalCount = this.memoryIncr(options.globalKey);
       }
     } else if (this.nodeEnv === 'production') {
       return {
@@ -141,27 +142,27 @@ export class RateLimitService implements OnModuleDestroy {
         reason: '限流服务暂不可用，为保护成本已触发安全熔断。',
       };
     } else {
-      ipCount = this.memoryIncr(ipKey);
-      globalCount = this.memoryIncr(globalKey);
+      ipCount = this.memoryIncr(options.ipKey);
+      globalCount = this.memoryIncr(options.globalKey);
     }
 
-    if (ipCount > this.dailyIpLimit) {
+    if (ipCount > options.ipLimit) {
       return {
         allowed: false,
         failClosed: false,
         ipCount,
         globalCount,
-        reason: `已达到单 IP 每日模拟面试上限（${this.dailyIpLimit} 次/天），请明天再试。`,
+        reason: `已达到单 IP 每日${options.label}上限（${options.ipLimit} 次/天），请明天再试。`,
       };
     }
 
-    if (globalCount > this.dailyGlobalLimit) {
+    if (globalCount > options.globalLimit) {
       return {
         allowed: false,
         failClosed: false,
         ipCount,
         globalCount,
-        reason: `已达到全站每日模拟面试预算上限（${this.dailyGlobalLimit} 次/天），请明天再试。`,
+        reason: `已达到全站每日${options.label}预算上限（${options.globalLimit} 次/天），请明天再试。`,
       };
     }
 
@@ -171,6 +172,30 @@ export class RateLimitService implements OnModuleDestroy {
       ipCount,
       globalCount,
     };
+  }
+
+  async consumeInterviewQuota(clientIp: string): Promise<RateLimitDecision> {
+    const dateKey = getUtcDateKey();
+    const ipHash = hashClientIp(clientIp);
+    return this.consumeQuotaBucket({
+      ipKey: `codegrill:quota:ip:${dateKey}:${ipHash}`,
+      globalKey: `codegrill:quota:global:${dateKey}`,
+      ipLimit: this.dailyIpLimit,
+      globalLimit: this.dailyGlobalLimit,
+      label: '模拟面试',
+    });
+  }
+
+  async consumeAnalyzeQuota(clientIp: string): Promise<RateLimitDecision> {
+    const dateKey = getUtcDateKey();
+    const ipHash = hashClientIp(clientIp);
+    return this.consumeQuotaBucket({
+      ipKey: `codegrill:quota:analyze:ip:${dateKey}:${ipHash}`,
+      globalKey: `codegrill:quota:analyze:global:${dateKey}`,
+      ipLimit: this.dailyIpLimit * 4,
+      globalLimit: this.dailyGlobalLimit * 4,
+      label: '仓库解析',
+    });
   }
 
   async onModuleDestroy(): Promise<void> {

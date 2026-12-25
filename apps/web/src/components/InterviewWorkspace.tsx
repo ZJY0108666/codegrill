@@ -11,6 +11,7 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronRight,
+  Flag,
   Flame,
   Loader2,
   RotateCcw,
@@ -42,8 +43,11 @@ export function InterviewWorkspace({
   const [liveEvaluations, setLiveEvaluations] = useState<Record<number, TurnEvaluation>>({});
   const [expandedFeedback, setExpandedFeedback] = useState<Record<number, boolean>>({});
   const [errorMessage, setErrorMessage] = useState('');
+  const [isFinishing, setIsFinishing] = useState(false);
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number>(session.currentTurn);
   const [mobileTab, setMobileTab] = useState<'chat' | 'code'>('chat');
+
+  const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
 
   const draftKey = `codegrill_draft_${session.id}_${session.currentTurn}`;
 
@@ -183,6 +187,30 @@ export function InterviewWorkspace({
     }
   };
 
+  const handleFinishEarly = async () => {
+    if (isStreaming || isFinishing || answeredCount < 1) return;
+    setErrorMessage('');
+    setIsFinishing(true);
+    setStageMessage('正在提前汇总已完成轮次并生成诊断报告…');
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/interviews/${session.id}/finish`, {
+        method: 'POST',
+      });
+      if (!response.ok) {
+        const errBody = (await response.json().catch(() => null)) as { message?: string } | null;
+        setErrorMessage(errBody?.message || `提前交卷失败（HTTP ${response.status}），请稍后重试。`);
+        return;
+      }
+      const updated = (await response.json()) as InterviewSessionState;
+      setStageMessage('');
+      onSessionUpdate(updated);
+    } catch {
+      setErrorMessage('网络异常，提前交卷失败，请稍后重试。');
+    } finally {
+      setIsFinishing(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
@@ -210,14 +238,31 @@ export function InterviewWorkspace({
             模式：{LLM_MODE_LABELS[session.llmMode]}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onReset}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-1.5 font-mono text-xs text-slate-300 transition hover:bg-white/[0.08] hover:text-white active:scale-[0.985]"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          重新开始
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {answeredCount >= 1 && (
+            <button
+              type="button"
+              disabled={isStreaming || isFinishing}
+              onClick={() => void handleFinishEarly()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 transition-all duration-300 hover:bg-emerald-500/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isFinishing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Flag className="h-3.5 w-3.5" />
+              )}
+              {isFinishing ? '生成报告中…' : '提前交卷生成报告'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onReset}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.03] px-3 py-1.5 font-mono text-xs text-slate-300 transition hover:bg-white/[0.08] hover:text-white active:scale-[0.98]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            重新开始
+          </button>
+        </div>
       </div>
 
       <div className="surface-card flex rounded-xl p-1 font-mono text-xs lg:hidden">
@@ -320,6 +365,11 @@ export function InterviewWorkspace({
                               >
                                 {evaluation.depthScore}/5
                               </span>
+                              {evaluation.rubric && (
+                                <span className="tabular-nums-text ml-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                  {evaluation.rubric.totalScore}/100
+                                </span>
+                              )}
                             </span>
                             <span className="font-mono text-[10px] text-slate-500">
                               {evaluation.action === 'follow_up' ? '触发深挖' : '切换下题'}
@@ -327,7 +377,59 @@ export function InterviewWorkspace({
                           </button>
 
                           {isOpen && (
-                            <div className="mt-2.5 space-y-1.5 border-t border-slate-800 pt-2 text-[11px] leading-relaxed text-slate-300">
+                            <div className="mt-2.5 space-y-2.5 border-t border-white/[0.06] pt-2.5 text-[11px] leading-relaxed text-slate-300">
+                              {evaluation.rubric && (
+                                <div className="space-y-2 rounded-lg border border-white/[0.06] bg-[#090b0f]/90 p-2.5">
+                                  <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+                                    {[
+                                      { label: '代码准确度', score: evaluation.rubric.accuracy },
+                                      { label: '边界容错', score: evaluation.rubric.edgeCases },
+                                      { label: '原理取舍', score: evaluation.rubric.depthAndTradeoff },
+                                      { label: '表达量化', score: evaluation.rubric.clarity },
+                                    ].map((metric) => (
+                                      <div key={metric.label}>
+                                        <div className="mb-1 flex items-center justify-between font-mono text-[10px]">
+                                          <span className="text-slate-400">{metric.label}</span>
+                                          <span className="tabular-nums-text text-slate-200">
+                                            {metric.score}/25
+                                          </span>
+                                        </div>
+                                        <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                                          <div
+                                            className={`h-full rounded-full ${
+                                              metric.score >= 20
+                                                ? 'bg-emerald-400'
+                                                : metric.score >= 14
+                                                  ? 'bg-sky-400'
+                                                  : 'bg-amber-400'
+                                            }`}
+                                            style={{ width: `${Math.max(4, Math.min(100, metric.score * 4))}%` }}
+                                          />
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                  {evaluation.rubric.scoreRationale && (
+                                    <p className="text-[11px] text-slate-300">
+                                      <span className="text-slate-500">评分依据：</span>
+                                      {evaluation.rubric.scoreRationale}
+                                    </p>
+                                  )}
+                                  {evaluation.rubric.missingPoints &&
+                                    evaluation.rubric.missingPoints.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {evaluation.rubric.missingPoints.map((pt) => (
+                                          <span
+                                            key={pt}
+                                            className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200"
+                                          >
+                                            失分：{pt}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                </div>
+                              )}
                               <p>
                                 <span className="text-slate-500">已覆盖：</span>
                                 {evaluation.coveredPoints.join('；') || '基础思路'}

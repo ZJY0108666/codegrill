@@ -18,6 +18,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { SEVERITY_LABELS } from '../lib/labels';
+import { SpotlightShell } from './SpotlightShell';
 
 export interface ReportViewData {
   id: string;
@@ -40,7 +41,9 @@ interface DiagnosticReportViewProps {
   readOnly?: boolean;
 }
 
-const DIMENSION_LABELS: Array<{ key: keyof NonNullable<DiagnosticReport['dimensions']>; label: string }> = [
+type DimKey = keyof NonNullable<DiagnosticReport['dimensions']>;
+
+const DIMENSION_LABELS: Array<{ key: DimKey; label: string }> = [
   { key: 'codeDepth', label: '代码理解深度' },
   { key: 'edgeAndFault', label: '边界与容错' },
   { key: 'concurrencyPerf', label: '并发与性能' },
@@ -48,12 +51,24 @@ const DIMENSION_LABELS: Array<{ key: keyof NonNullable<DiagnosticReport['dimensi
   { key: 'jdAlignment', label: 'JD 匹配度' },
 ];
 
+const GRADE_STYLES: Record<'S' | 'A' | 'B' | 'C' | 'D', string> = {
+  S: 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200',
+  A: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+  B: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
+  C: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+  D: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+};
+
 const RADAR_RINGS = [0.33, 0.66, 1];
 
 function FiveDimRadarChart({
   dimensions,
+  activeDim,
+  onSelectDim,
 }: {
   dimensions: NonNullable<DiagnosticReport['dimensions']>;
+  activeDim: DimKey;
+  onSelectDim: (key: DimKey) => void;
 }) {
   const cx = 130;
   const cy = 112;
@@ -87,20 +102,21 @@ function FiveDimRadarChart({
       viewBox="0 0 260 220"
       className="mx-auto w-full max-w-[300px]"
       role="img"
-      aria-label="五维能力评分雷达图"
+      aria-label="五维能力评分雷达图（点击切换维度详情）"
     >
       {RADAR_RINGS.map((ratio) => (
         <polygon
           key={ratio}
           points={ringPoints(ratio)}
           fill="none"
-          stroke="rgba(148, 163, 184, 0.25)"
+          stroke="rgba(148, 163, 184, 0.2)"
           strokeWidth={1}
         />
       ))}
 
       {DIMENSION_LABELS.map((dim, idx) => {
         const edge = pointAt(idx, maxR);
+        const isActive = dim.key === activeDim;
         return (
           <line
             key={`axis-${dim.key}`}
@@ -108,35 +124,43 @@ function FiveDimRadarChart({
             y1={cy}
             x2={edge.x}
             y2={edge.y}
-            stroke="rgba(148, 163, 184, 0.2)"
-            strokeWidth={1}
+            stroke={isActive ? 'rgba(52, 211, 153, 0.55)' : 'rgba(148, 163, 184, 0.18)'}
+            strokeWidth={isActive ? 1.5 : 1}
           />
         );
       })}
 
       <polygon
         points={dataPolygon}
-        fill="rgba(16, 185, 129, 0.22)"
+        fill="rgba(16, 185, 129, 0.2)"
         stroke="#34d399"
         strokeWidth={2}
       />
 
-      {dataCoords.map((pt, idx) => (
-        <circle
-          key={`dot-${DIMENSION_LABELS[idx]?.key ?? idx}`}
-          cx={pt.x}
-          cy={pt.y}
-          r={3.5}
-          fill="#34d399"
-          stroke="#0b0e14"
-          strokeWidth={1.5}
-        />
-      ))}
+      {dataCoords.map((pt, idx) => {
+        const dimKey = DIMENSION_LABELS[idx]?.key ?? 'codeDepth';
+        const isActive = dimKey === activeDim;
+        return (
+          <circle
+            key={`dot-${dimKey}`}
+            cx={pt.x}
+            cy={pt.y}
+            r={isActive ? 5.5 : 3.5}
+            fill={isActive ? '#6ee7b7' : '#34d399'}
+            stroke="#0b0e14"
+            strokeWidth={1.75}
+            className="cursor-pointer transition-all duration-300"
+            onClick={() => onSelectDim(dimKey)}
+            onMouseEnter={() => onSelectDim(dimKey)}
+          />
+        );
+      })}
 
       {DIMENSION_LABELS.map((dim, idx) => {
         const pos = pointAt(idx, labelR);
         const anchor =
           Math.abs(pos.x - cx) < 10 ? 'middle' : pos.x < cx ? 'end' : 'start';
+        const isActive = dim.key === activeDim;
         return (
           <text
             key={`label-${dim.key}`}
@@ -144,7 +168,11 @@ function FiveDimRadarChart({
             y={pos.y}
             textAnchor={anchor}
             dominantBaseline="middle"
-            className="fill-slate-300 text-[10px]"
+            className={`cursor-pointer text-[10px] transition-colors ${
+              isActive ? 'fill-emerald-300 font-semibold' : 'fill-slate-400 hover:fill-slate-200'
+            }`}
+            onClick={() => onSelectDim(dim.key)}
+            onMouseEnter={() => onSelectDim(dim.key)}
           >
             {dim.label}
           </text>
@@ -160,9 +188,24 @@ export function DiagnosticReportView({
   readOnly = false,
 }: DiagnosticReportViewProps) {
   const report = session.report;
+  const lowestDim: DimKey = (() => {
+    if (!report?.dimensions) return 'edgeAndFault';
+    let minKey: DimKey = 'codeDepth';
+    let minVal = Infinity;
+    for (const d of DIMENSION_LABELS) {
+      const v = report.dimensions[d.key] ?? 100;
+      if (v < minVal) {
+        minVal = v;
+        minKey = d.key;
+      }
+    }
+    return minKey;
+  })();
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [starLang, setStarLang] = useState<'zh' | 'en'>('zh');
   const [openTurns, setOpenTurns] = useState<Record<number, boolean>>({});
+  const [activeDim, setActiveDim] = useState<DimKey>(lowestDim);
 
   if (!report) return null;
 
@@ -203,7 +246,10 @@ export function DiagnosticReportView({
 
   return (
     <div className="space-y-6">
-      <div className="surface-card report-card flex flex-wrap items-center justify-between gap-4 rounded-2xl p-6 sm:p-7">
+      <SpotlightShell
+        className="report-card"
+        innerClassName="flex flex-wrap items-center justify-between gap-4 p-6 sm:p-7"
+      >
         <div>
           <p className="font-mono text-xs text-emerald-400">
             已完成 {session.maxTurns} 轮代码拷打 · {session.owner}/{session.repo}@
@@ -225,7 +271,7 @@ export function DiagnosticReportView({
             <button
               type="button"
               onClick={handleShare}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20 active:scale-[0.985]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20 active:scale-[0.98]"
             >
               {copiedId === 'share-url' ? (
                 <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -238,7 +284,7 @@ export function DiagnosticReportView({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.985]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.98]"
           >
             <Printer className="h-3.5 w-3.5" />
             打印 / 导出 PDF
@@ -248,7 +294,7 @@ export function DiagnosticReportView({
               <button
                 type="button"
                 onClick={() => void copyText(session.reportMarkdown ?? '', 'full-md')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.985]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.98]"
               >
                 {copiedId === 'full-md' ? (
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -260,7 +306,7 @@ export function DiagnosticReportView({
               <button
                 type="button"
                 onClick={handleDownload}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.5)] transition hover:bg-emerald-400 active:scale-[0.985]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.5)] transition hover:bg-emerald-400 active:scale-[0.98]"
               >
                 <Download className="h-3.5 w-3.5" />
                 下载 .md
@@ -271,46 +317,109 @@ export function DiagnosticReportView({
             <button
               type="button"
               onClick={onReset}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.03] px-3.5 py-2 text-xs text-slate-300 transition hover:bg-white/[0.08] hover:text-white active:scale-[0.985]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.03] px-3.5 py-2 text-xs text-slate-300 transition hover:bg-white/[0.08] hover:text-white active:scale-[0.98]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               开始新一轮
             </button>
           )}
         </div>
-      </div>
+      </SpotlightShell>
 
       {report.dimensions && (
-        <section className="surface-card report-card rounded-2xl p-6 sm:p-7">
-          <h3 className="mb-4 flex items-center gap-2 text-base font-medium text-slate-100">
-            <Gauge className="h-4 w-4 text-emerald-400" />
-            五维能力评分
-          </h3>
+        <SpotlightShell className="report-card" delayMs={80} innerClassName="p-6 sm:p-7">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
+              <Gauge className="h-4 w-4 text-emerald-400" />
+              五维能力评分（点击/悬停维度查看扣分细则）
+            </h3>
+          </div>
           <div className="grid items-center gap-6 md:grid-cols-2">
-            <FiveDimRadarChart dimensions={report.dimensions} />
-            <div className="space-y-4">
+            <FiveDimRadarChart
+              dimensions={report.dimensions}
+              activeDim={activeDim}
+              onSelectDim={setActiveDim}
+            />
+            <div className="space-y-3">
               {DIMENSION_LABELS.map((dim) => {
                 const value = report.dimensions?.[dim.key] ?? 0;
+                const detail = report.dimensionDetails?.[dim.key];
+                const isActive = dim.key === activeDim;
                 const barColor =
-                  value >= 80 ? 'bg-emerald-500' : value >= 65 ? 'bg-sky-500' : 'bg-amber-500';
+                  value >= 80 ? 'bg-emerald-400' : value >= 65 ? 'bg-sky-400' : 'bg-amber-400';
                 return (
-                  <div key={dim.key} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-300">{dim.label}</span>
-                      <span className="font-mono text-slate-100">{value} / 100</span>
+                  <button
+                    key={dim.key}
+                    type="button"
+                    onClick={() => setActiveDim(dim.key)}
+                    onMouseEnter={() => setActiveDim(dim.key)}
+                    className={`w-full rounded-xl border px-3 py-2 text-left transition-all duration-300 ${
+                      isActive
+                        ? 'border-emerald-500/40 bg-emerald-500/10'
+                        : 'border-transparent hover:border-white/[0.08] hover:bg-white/[0.03]'
+                    }`}
+                  >
+                    <div className="mb-1.5 flex items-center justify-between text-xs">
+                      <span className={isActive ? 'font-medium text-emerald-200' : 'text-slate-300'}>
+                        {dim.label}
+                      </span>
+                      <span className="inline-flex items-center gap-2 font-mono">
+                        {detail && (
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${GRADE_STYLES[detail.grade]}`}
+                          >
+                            {detail.grade}
+                          </span>
+                        )}
+                        <span className="tabular-nums-text text-slate-100">{value} / 100</span>
+                      </span>
                     </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
                       <div
-                        className={`h-full rounded-full transition-all ${barColor}`}
+                        className={`h-full rounded-full transition-all duration-500 ${barColor}`}
                         style={{ width: `${Math.max(4, Math.min(100, value))}%` }}
                       />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           </div>
-        </section>
+
+          {report.dimensionDetails?.[activeDim] && (
+            <div className="mt-5 rounded-xl border border-emerald-500/25 bg-[#090b0f]/90 p-4 text-xs leading-relaxed">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-slate-100">
+                    {DIMENSION_LABELS.find((d) => d.key === activeDim)?.label}
+                  </span>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                      GRADE_STYLES[report.dimensionDetails[activeDim].grade]
+                    }`}
+                  >
+                    等级 {report.dimensionDetails[activeDim].grade} ·{' '}
+                    {report.dimensionDetails[activeDim].score}/100
+                  </span>
+                </div>
+                {report.dimensionDetails[activeDim].evidenceTurns &&
+                  report.dimensionDetails[activeDim].evidenceTurns.length > 0 && (
+                    <span className="font-mono text-[11px] text-slate-400">
+                      依据第 {report.dimensionDetails[activeDim].evidenceTurns.join('、')} 轮
+                    </span>
+                  )}
+              </div>
+              <p className="text-slate-300">
+                <span className="text-slate-500">扣分归因：</span>
+                {report.dimensionDetails[activeDim].rationale}
+              </p>
+              <p className="mt-1.5 text-emerald-300/95">
+                <span className="text-emerald-400">提分动作：</span>
+                {report.dimensionDetails[activeDim].improvementTip}
+              </p>
+            </div>
+          )}
+        </SpotlightShell>
       )}
 
       <section className="surface-card report-card rounded-2xl p-6 sm:p-7">
@@ -488,8 +597,13 @@ export function DiagnosticReportView({
                       </span>
                     </div>
                     {turn.evaluation && (
-                      <span className="font-mono text-xs text-slate-200">
-                        {turn.evaluation.depthScore} / 5
+                      <span className="inline-flex items-center gap-2 font-mono text-xs text-slate-200">
+                        {turn.evaluation.rubric && (
+                          <span className="tabular-nums-text rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                            {turn.evaluation.rubric.totalScore}/100
+                          </span>
+                        )}
+                        <span>{turn.evaluation.depthScore} / 5</span>
                       </span>
                     )}
                   </button>

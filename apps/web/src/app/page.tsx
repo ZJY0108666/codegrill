@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { getClientHeaders } from '../lib/client-id';
 import { ROLE_LABELS } from '../lib/labels';
+import { SpotlightShell } from '../components/SpotlightShell';
 
 const SAMPLE_REPOS: Array<{
   label: string;
@@ -310,10 +311,8 @@ export default function HomePage() {
       </section>
 
       <section className="grid gap-8 lg:grid-cols-12">
-        <form
-          onSubmit={handleStartInterview}
-          className="surface-card rounded-2xl p-6 sm:p-7 lg:col-span-7"
-        >
+        <SpotlightShell className="lg:col-span-7" innerClassName="p-6 sm:p-7">
+        <form onSubmit={handleStartInterview}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-4">
             <h2 className="flex items-center gap-2 text-base font-medium text-slate-100">
               <GitBranch className="h-4 w-4 text-emerald-400" />
@@ -348,14 +347,14 @@ export default function HomePage() {
           </div>
 
           <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="repoUrl">
-            公开 GitHub 仓库链接
+            公开 GitHub 仓库链接（支持 Monorepo 子目录）
           </label>
           <input
             id="repoUrl"
             type="url"
             value={repoUrl}
             onChange={(e) => setRepoUrl(e.target.value)}
-            placeholder="https://github.com/owner/repo"
+            placeholder="https://github.com/owner/repo 或 .../tree/main/packages/core"
             className="mb-5 w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 font-mono text-sm text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
 
@@ -469,25 +468,26 @@ export default function HomePage() {
             <button
               type="submit"
               disabled={isLoading}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 shadow-[0_8px_24px_-8px_rgba(16,185,129,0.55)] transition hover:bg-emerald-400 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
+              className="group inline-flex flex-1 items-center justify-between gap-3 rounded-full bg-emerald-500 py-2 pl-6 pr-2 text-sm font-semibold text-slate-950 shadow-[0_10px_28px_-10px_rgba(16,185,129,0.65)] transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-emerald-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {status === 'loading-interview' ? (
-                <>
+              <span>
+                {status === 'loading-interview'
+                  ? '异步解析中（见下方实时进度）…'
+                  : `开始 ${maxTurns} 轮模拟面试`}
+              </span>
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-950/15 transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:-translate-y-0.5 group-hover:translate-x-0.5">
+                {status === 'loading-interview' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  异步解析中（见下方实时进度）…
-                </>
-              ) : (
-                <>
-                  <Play className="h-4 w-4 fill-current" />
-                  开始 {maxTurns} 轮模拟面试
-                </>
-              )}
+                ) : (
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                )}
+              </span>
             </button>
             <button
               type="button"
               disabled={isLoading}
               onClick={() => void handleAnalyzeOnly()}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.09] bg-white/[0.04] px-5 py-3 text-sm font-medium text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.04] px-6 py-2.5 text-sm font-medium text-slate-200 transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-white/[0.08] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {status === 'loading-analyze' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -549,9 +549,10 @@ export default function HomePage() {
             </div>
           )}
         </form>
+        </SpotlightShell>
 
         <aside className="flex flex-col gap-5 lg:col-span-5">
-          <div className="surface-card rounded-2xl p-6 sm:p-7">
+          <SpotlightShell delayMs={90} innerClassName="p-6 sm:p-7">
             <h2 className="mb-6 flex items-center gap-2 text-base font-medium text-slate-100">
               <FileCode2 className="h-4 w-4 text-emerald-400" />
               四阶段核心管线
@@ -569,9 +570,9 @@ export default function HomePage() {
                 </li>
               ))}
             </ol>
-          </div>
+          </SpotlightShell>
 
-          <div className="surface-card rounded-2xl p-6 text-xs leading-relaxed text-slate-400">
+          <SpotlightShell delayMs={160} innerClassName="p-6 text-xs leading-relaxed text-slate-400">
             <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
               <ShieldCheck className="h-4 w-4 text-emerald-400" />
               安全边界承诺
@@ -590,7 +591,7 @@ export default function HomePage() {
                 源码与用户自述一律放入不可信隔离标签，防 Prompt 注入
               </li>
             </ul>
-          </div>
+          </SpotlightShell>
         </aside>
       </section>
 

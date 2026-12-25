@@ -138,13 +138,16 @@ export class RepoAnalyzerService {
           scoreReasons: file.scoreReasons,
           symbols,
           previewSnippet: buildPreviewSnippet(text),
+          fullContent: text,
         } satisfies IndexedFile;
       }),
     ]);
 
-    const validManifests = manifests.filter((item): item is ManifestSummary => item !== null);
-    const indexedFiles = indexedFileCandidates.filter(
-      (item): item is IndexedFile => item !== null,
+    const validManifests: ManifestSummary[] = manifests.filter(
+      (item): item is NonNullable<typeof item> => item !== null,
+    );
+    const indexedFiles: IndexedFile[] = indexedFileCandidates.filter(
+      (item): item is NonNullable<typeof item> => item !== null,
     );
     const readmeExcerpt = (readmeContent ?? '').trim().slice(0, 800);
 

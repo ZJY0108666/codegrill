@@ -3,7 +3,9 @@ import type {
   DiagnosticReport,
   InterviewQuestion,
   InterviewSessionState,
+  InterviewTurnRecord,
   LlmMode,
+  TurnEvaluation,
 } from '@codegrill/shared';
 import { validateEnv } from '../../config/env';
 import { pickFallbackEvidence } from './evidence-verifier';
@@ -26,6 +28,30 @@ interface OpenAiChatResponse {
 }
 
 const REQUEST_TIMEOUT_MS = 45_000;
+
+const TECH_SIGNAL_WORDS = [
+  '缓存',
+  '并发',
+  '锁',
+  '超时',
+  '重试',
+  '降级',
+  '校验',
+  '鉴权',
+  '异步',
+  '队列',
+  '事务',
+  '索引',
+  '复杂度',
+  '幂等',
+  'abort',
+  'redis',
+  'mutex',
+  'ttl',
+  'lru',
+  'error',
+  'fallback',
+];
 
 const MOCK_QUESTION_ANGLES: Array<{
   intent: string;
@@ -59,7 +85,7 @@ const MOCK_QUESTION_ANGLES: Array<{
   {
     intent: '考察可测试性与工程演进能力',
     template: (file, sym, lineRange) =>
-      `最后一轮：如果让你不改外部行为，给 \`${file}\` 的 \`${sym}\`（${lineRange}）写一套离线单元测试并做重构，你会先抽离哪个依赖？为什么？`,
+      `如果让你不改外部行为，给 \`${file}\` 的 \`${sym}\`（${lineRange}）写一套离线单元测试并做重构，你会先抽离哪个依赖？为什么？`,
   },
 ];
 
@@ -127,11 +153,66 @@ export class LlmClientService {
     }
   }
 
+  generateMockEvaluation(
+    turn: InterviewTurnRecord,
+    answer: string,
+    consecutiveSameFile: number,
+  ): TurnEvaluation {
+    const trimmed = answer.trim();
+    const lower = trimmed.toLowerCase();
+    const matchedKeywords = TECH_SIGNAL_WORDS.filter((kw) => lower.includes(kw));
+
+    let depthScore = 2;
+    if (trimmed.length >= 25) depthScore += 1;
+    if (matchedKeywords.length >= 1) depthScore += 1;
+    if (trimmed.length >= 60 && matchedKeywords.length >= 2) depthScore += 1;
+    depthScore = Math.max(1, Math.min(5, depthScore));
+
+    const coveredPoints =
+      matchedKeywords.length > 0
+        ? matchedKeywords.slice(0, 3).map((kw) => `提及关键工程概念：${kw}`)
+        : ['给出了主流程方向'];
+
+    const gapSummary =
+      depthScore <= 3
+        ? `围绕 \`${turn.evidence.symbolName}\` 的回答偏概括，缺少异常边界、并发保护或量化指标说明。`
+        : '思路较完整，建议补充压测数据或权衡取舍依据。';
+
+    const shouldFollowUp = depthScore <= 3 && consecutiveSameFile < 2;
+
+    return {
+      depthScore,
+      coveredPoints,
+      gapSummary,
+      action: shouldFollowUp ? 'follow_up' : 'next_topic',
+      referenceAnswerHint: `可按“场景约束 → \`${turn.evidence.symbolName}\` 具体实现 → 边界/并发兜底（如超时、去重、回退）→ 可观测指标”四段式作答。`,
+    };
+  }
+
   generateMockQuestion(
     session: InterviewSessionState,
     turnIndex: number,
     usedKeys: Set<string>,
+    options?: { mode?: 'follow_up' | 'next_topic'; previousTurn?: InterviewTurnRecord },
   ): InterviewQuestion {
+    const strictnessPrefix =
+      session.strictness === 'pressure'
+        ? '[追问] 别给笼统结论——'
+        : session.strictness === 'gentle'
+          ? '我们换个角度一起看：'
+          : '';
+
+    if (options?.mode === 'follow_up' && options.previousTurn) {
+      const prev = options.previousTurn;
+      const lineRange = `L${prev.evidence.startLine}-L${prev.evidence.endLine}`;
+      return {
+        turnIndex,
+        question: `${strictnessPrefix}刚才你对 \`${prev.evidence.filePath}\` 的 \`${prev.evidence.symbolName}\`（${lineRange}）解释还不够落地（${prev.evaluation?.gapSummary ?? '缺少边界说明'}）。如果线上突然出现超时或并发冲突，具体哪一行状态会先出错，你打算怎么修？`,
+        intent: '针对上一轮回答漏洞进行连环深挖',
+        evidence: prev.evidence,
+      };
+    }
+
     const picked = pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys);
     const angle =
       MOCK_QUESTION_ANGLES[(turnIndex - 1) % MOCK_QUESTION_ANGLES.length] ??
@@ -140,29 +221,30 @@ export class LlmClientService {
 
     return {
       turnIndex,
-      question: angle.template(picked.evidence.filePath, picked.evidence.symbolName, lineRange),
+      question: `${strictnessPrefix}${angle.template(picked.evidence.filePath, picked.evidence.symbolName, lineRange)}`,
       intent: angle.intent,
       evidence: picked.evidence,
     };
   }
 
   generateMockReport(session: InterviewSessionState): DiagnosticReport {
-    const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
-    const avgLen =
-      answeredCount > 0
-        ? session.turns.reduce((sum, t) => sum + (t.userAnswer?.trim().length ?? 0), 0) /
-          answeredCount
-        : 0;
-    const baseScore = Math.min(90, Math.max(58, Math.round(62 + Math.min(22, avgLen / 8))));
+    const evaluatedTurns = session.turns.filter((t) => t.evaluation);
+    const avgDepth =
+      evaluatedTurns.length > 0
+        ? evaluatedTurns.reduce((sum, t) => sum + (t.evaluation?.depthScore ?? 3), 0) /
+          evaluatedTurns.length
+        : 3;
+    const baseScore = Math.min(92, Math.max(50, Math.round(45 + avgDepth * 9)));
 
     const firstTurn = session.turns[0];
     const secondTurn = session.turns[1] ?? firstTurn;
-    const firstEv = firstTurn?.evidence ?? pickFallbackEvidence(session.repoAnalysis.indexedFiles, new Set()).evidence;
+    const firstEv =
+      firstTurn?.evidence ?? pickFallbackEvidence(session.repoAnalysis.indexedFiles, new Set()).evidence;
     const secondEv = secondTurn?.evidence ?? firstEv;
 
     return {
       overallScore: baseScore,
-      summary: `已完成 ${session.owner}/${session.repo} 的 6 轮代码驱动模拟面试（当前为离线 Mock 模式，填入 LLM_API_KEY 后可切换真实大模型深度评审）。你的回答整体覆盖了基本实现，但在并发保护、边界量化和失败降级说明上还可以更扎实。`,
+      summary: `已完成 ${session.owner}/${session.repo} 的 ${session.maxTurns} 轮自适应模拟面试（严格度：${session.strictness}，当前为离线 Mock 模式，填入 LLM_API_KEY 后可切换真实大模型深度评审）。`,
       strengths: [
         `核心项目结构清晰，已完成 ${session.repoAnalysis.indexedFiles.length} 个重点模块的符号索引。`,
         `能够针对真实代码位置（如 \`${firstEv.filePath}\`）展开解释，具备工程落地视角。`,

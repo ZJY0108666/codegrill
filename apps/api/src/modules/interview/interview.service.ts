@@ -5,22 +5,29 @@ import {
   DiagnosticReportSchema,
   ErrorCode,
   InterviewQuestionSchema,
-  MAX_INTERVIEW_TURNS,
   SubmitAnswerRequestSchema,
+  TurnEvaluationSchema,
+  type CodeEvidence,
+  type CodeSlice,
   type DiagnosticReport,
   type InterviewQuestion,
   type InterviewSessionState,
   type InterviewTurnRecord,
+  type SseInterviewEvent,
+  type TurnEvaluation,
 } from '@codegrill/shared';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
 import { RepoAnalyzerService } from '../repo-analyzer/repo-analyzer.service';
 import {
+  buildCodeSlice,
+  countConsecutiveSameFileTurns,
   evidenceKey,
   pickFallbackEvidence,
   verifyCodeEvidence,
 } from './evidence-verifier';
 import { LlmClientService } from './llm-client.service';
 import {
+  buildEvaluationMessages,
   buildQuestionMessages,
   buildReportMessages,
   formatReportMarkdown,
@@ -49,6 +56,33 @@ export class InterviewService {
     private readonly sessionStore: SessionStoreService,
   ) {}
 
+  private attachSlice(session: InterviewSessionState, evidence: CodeEvidence): {
+    codeSnippet: string;
+    codeSlice?: CodeSlice;
+  } {
+    const matched = session.repoAnalysis.indexedFiles.find((f) => f.path === evidence.filePath);
+    if (!matched) {
+      return {
+        codeSnippet: `// ${evidence.filePath} [L${evidence.startLine}-L${evidence.endLine}]`,
+      };
+    }
+
+    const codeSlice = buildCodeSlice({
+      owner: session.owner,
+      repo: session.repo,
+      commitSha: session.commitSha,
+      file: matched,
+      startLine: evidence.startLine,
+      endLine: evidence.endLine,
+      contextLines: 5,
+    });
+
+    return {
+      codeSnippet: codeSlice.lines.map((l) => l.content).join('\n'),
+      codeSlice,
+    };
+  }
+
   async createSession(rawInput: unknown): Promise<InterviewSessionState> {
     const parsed = CreateInterviewRequestSchema.safeParse(rawInput);
     if (!parsed.success) {
@@ -64,10 +98,12 @@ export class InterviewService {
       repo: analysis.repo,
       commitSha: analysis.commitSha,
       targetRole: parsed.data.targetRole,
+      strictness: parsed.data.strictness,
+      focusNote: parsed.data.focusNote,
       jdText: parsed.data.jdText,
       status: 'INTERVIEWING',
       currentTurn: 1,
-      maxTurns: MAX_INTERVIEW_TURNS,
+      maxTurns: parsed.data.maxTurns,
       repoAnalysis: analysis,
       turns: [],
       tokenUsed: 0,
@@ -76,7 +112,9 @@ export class InterviewService {
       updatedAt: now,
     };
 
-    const { turn, tokensUsed } = await this.generateTurnWithVerification(session, 1);
+    const { turn, tokensUsed } = await this.generateTurnWithVerification(session, 1, {
+      mode: 'next_topic',
+    });
     session.turns.push(turn);
     session.tokenUsed += tokensUsed;
     session.updatedAt = new Date().toISOString();
@@ -97,6 +135,14 @@ export class InterviewService {
   }
 
   async submitAnswer(id: string, rawBody: unknown): Promise<InterviewSessionState> {
+    return this.submitAnswerWithProgress(id, rawBody);
+  }
+
+  async submitAnswerWithProgress(
+    id: string,
+    rawBody: unknown,
+    onEvent?: (evt: SseInterviewEvent) => void,
+  ): Promise<InterviewSessionState> {
     const session = this.getSession(id);
     if (session.status !== 'INTERVIEWING') {
       throw new RepoAnalyzerError(
@@ -120,13 +166,67 @@ export class InterviewService {
     activeTurn.userAnswer = parsed.data.answer;
     activeTurn.answeredAt = new Date().toISOString();
 
+    onEvent?.({
+      type: 'stage',
+      stage: 'evaluating_answer',
+      message: `正在评估第 ${activeTurn.turnIndex} 轮回答深度与技术漏洞…`,
+    });
+
+    const consecutive = countConsecutiveSameFileTurns(session.turns);
+    const { evaluation, tokensUsed: evalTokens } = await this.evaluateTurnAnswer(
+      session,
+      activeTurn,
+      parsed.data.answer,
+      consecutive,
+    );
+    activeTurn.evaluation = evaluation;
+    session.tokenUsed += evalTokens;
+
+    onEvent?.({
+      type: 'turn_evaluated',
+      turnIndex: activeTurn.turnIndex,
+      evaluation,
+    });
+
     if (session.currentTurn < session.maxTurns) {
       const nextTurnIndex = session.currentTurn + 1;
-      const { turn, tokensUsed } = await this.generateTurnWithVerification(session, nextTurnIndex);
+      const mode: 'follow_up' | 'next_topic' =
+        evaluation.action === 'follow_up' && consecutive < 2 ? 'follow_up' : 'next_topic';
+
+      onEvent?.({
+        type: 'stage',
+        stage: 'selecting_evidence',
+        message:
+          mode === 'follow_up'
+            ? `回答深度 ${evaluation.depthScore}/5，锁定 ${activeTurn.evidence.filePath} 继续连环深挖…`
+            : '正在筛选下一个核心代码证据…',
+      });
+
+      onEvent?.({
+        type: 'stage',
+        stage: 'generating_question',
+        message: `正在生成第 ${nextTurnIndex}/${session.maxTurns} 轮追问…`,
+      });
+
+      const { turn, tokensUsed } = await this.generateTurnWithVerification(session, nextTurnIndex, {
+        mode,
+        previousTurn: activeTurn,
+        onVerifying: () =>
+          onEvent?.({
+            type: 'stage',
+            stage: 'verifying_evidence',
+            message: '正在强校验追问引用的文件路径、符号与行号…',
+          }),
+      });
       session.turns.push(turn);
       session.currentTurn = nextTurnIndex;
       session.tokenUsed += tokensUsed;
     } else {
+      onEvent?.({
+        type: 'stage',
+        stage: 'generating_report',
+        message: '全部轮次已完成，正在汇总盲区诊断与简历 STAR 改写报告…',
+      });
       const { report, tokensUsed } = await this.generateReportWithVerification(session);
       session.report = report;
       session.reportMarkdown = formatReportMarkdown(session, report);
@@ -138,23 +238,64 @@ export class InterviewService {
     return this.sessionStore.update(session);
   }
 
+  private async evaluateTurnAnswer(
+    session: InterviewSessionState,
+    turn: InterviewTurnRecord,
+    answer: string,
+    consecutiveSameFile: number,
+  ): Promise<{ evaluation: TurnEvaluation; tokensUsed: number }> {
+    if (this.llmClient.getMode() === 'mock') {
+      return {
+        evaluation: this.llmClient.generateMockEvaluation(turn, answer, consecutiveSameFile),
+        tokensUsed: 0,
+      };
+    }
+
+    try {
+      const messages = buildEvaluationMessages(session, turn, answer);
+      const res = await this.llmClient.generateJson(messages, 'fast');
+      const rawObj = extractJsonObject(res.rawJson);
+      const validated = TurnEvaluationSchema.safeParse(rawObj);
+      if (validated.success) {
+        return { evaluation: validated.data, tokensUsed: res.tokensUsed };
+      }
+      return {
+        evaluation: this.llmClient.generateMockEvaluation(turn, answer, consecutiveSameFile),
+        tokensUsed: res.tokensUsed,
+      };
+    } catch {
+      return {
+        evaluation: this.llmClient.generateMockEvaluation(turn, answer, consecutiveSameFile),
+        tokensUsed: 0,
+      };
+    }
+  }
+
   async generateTurnWithVerification(
     session: InterviewSessionState,
     turnIndex: number,
+    options?: {
+      mode?: 'follow_up' | 'next_topic';
+      previousTurn?: InterviewTurnRecord;
+      onVerifying?: () => void;
+    },
   ): Promise<{ turn: InterviewTurnRecord; tokensUsed: number }> {
+    const mode = options?.mode ?? 'next_topic';
     const usedKeys = new Set(session.turns.map((t) => evidenceKey(t.evidence)));
 
     if (this.llmClient.getMode() === 'mock') {
-      const mockQ = this.llmClient.generateMockQuestion(session, turnIndex, usedKeys);
-      const matched = session.repoAnalysis.indexedFiles.find(
-        (f) => f.path === mockQ.evidence.filePath,
-      );
+      const mockQ = this.llmClient.generateMockQuestion(session, turnIndex, usedKeys, {
+        mode,
+        previousTurn: options?.previousTurn,
+      });
+      options?.onVerifying?.();
+      const { codeSnippet, codeSlice } = this.attachSlice(session, mockQ.evidence);
       return {
         turn: {
           ...mockQ,
-          codeSnippet:
-            matched?.previewSnippet ??
-            `// ${mockQ.evidence.filePath} [L${mockQ.evidence.startLine}-L${mockQ.evidence.endLine}]`,
+          codeSnippet,
+          codeSlice,
+          isFollowUp: mode === 'follow_up',
         },
         tokensUsed: 0,
       };
@@ -165,10 +306,15 @@ export class InterviewService {
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const messages = buildQuestionMessages(session, turnIndex, lastError);
+        const messages = buildQuestionMessages(session, turnIndex, {
+          mode,
+          previousTurn: options?.previousTurn,
+          retryError: lastError,
+        });
         const res = await this.llmClient.generateJson(messages, 'strong');
         tokensUsed += res.tokensUsed;
 
+        options?.onVerifying?.();
         const rawObj = extractJsonObject(res.rawJson);
         const validated = InterviewQuestionSchema.safeParse({
           ...(typeof rawObj === 'object' && rawObj !== null ? rawObj : {}),
@@ -190,12 +336,13 @@ export class InterviewService {
         }
 
         const q: InterviewQuestion = validated.data;
+        const { codeSnippet, codeSlice } = this.attachSlice(session, q.evidence);
         return {
           turn: {
             ...q,
-            codeSnippet:
-              verified.matchedFile?.previewSnippet ??
-              `// ${q.evidence.filePath} [L${q.evidence.startLine}-L${q.evidence.endLine}]`,
+            codeSnippet,
+            codeSlice,
+            isFollowUp: mode === 'follow_up',
           },
           tokensUsed,
         };
@@ -204,14 +351,23 @@ export class InterviewService {
       }
     }
 
-    // Deterministic fallback after 2 failed attempts (zero hallucinated evidence guarantee)
-    const fallbackQ = this.llmClient.generateMockQuestion(session, turnIndex, usedKeys);
-    const picked = pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys);
+    const fallbackQ = this.llmClient.generateMockQuestion(session, turnIndex, usedKeys, {
+      mode,
+      previousTurn: options?.previousTurn,
+    });
+    const picked =
+      mode === 'follow_up' && options?.previousTurn
+        ? { evidence: options.previousTurn.evidence }
+        : pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys);
+    const { codeSnippet, codeSlice } = this.attachSlice(session, picked.evidence);
+
     return {
       turn: {
         ...fallbackQ,
         evidence: picked.evidence,
-        codeSnippet: picked.codeSnippet,
+        codeSnippet,
+        codeSlice,
+        isFollowUp: mode === 'follow_up',
       },
       tokensUsed,
     };

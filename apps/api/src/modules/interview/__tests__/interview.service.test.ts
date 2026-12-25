@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { RepoAnalysisResult } from '@codegrill/shared';
+import type { RepoAnalysisResult, SseInterviewEvent } from '@codegrill/shared';
 import type { RepoAnalyzerService } from '../../repo-analyzer/repo-analyzer.service';
 import { InterviewService } from '../interview.service';
 import { LlmClientService } from '../llm-client.service';
@@ -151,5 +151,40 @@ describe('InterviewService', () => {
     expect(genSpy).toHaveBeenCalledTimes(2);
     expect(session.turns[0]?.evidence.filePath).toBe('src/cache.ts');
     expect(session.turns[0]?.evidence.symbolName).not.toBe('ghostFn');
+  });
+
+  it('triggers adaptive follow-up on shallow answers, caps at 2 consecutive turns, and emits SSE stages', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    let session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      strictness: 'pressure',
+      maxTurns: 4,
+      focusNote: '重点关注缓存模块',
+    });
+
+    expect(session.strictness).toBe('pressure');
+    expect(session.maxTurns).toBe(4);
+    expect(session.turns[0]?.codeSlice?.githubUrl).toContain('#L');
+
+    const events: SseInterviewEvent[] = [];
+    session = await service.submitAnswerWithProgress(
+      session.id,
+      { answer: '大概就是直接存起来' },
+      (evt) => events.push(evt),
+    );
+
+    expect(events.some((e) => e.type === 'stage' && e.stage === 'evaluating_answer')).toBe(true);
+    expect(events.some((e) => e.type === 'turn_evaluated')).toBe(true);
+    expect(session.turns[1]?.isFollowUp).toBe(true);
+    expect(session.turns[1]?.evidence.filePath).toBe(session.turns[0]?.evidence.filePath);
+
+    // Second shallow answer must respect consecutive cap (< 2) and switch to next_topic
+    session = await service.submitAnswerWithProgress(session.id, { answer: '应该没啥问题吧' });
+    expect(session.turns[2]?.isFollowUp).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import type { CodeEvidence, IndexedFile } from '@codegrill/shared';
+import type { CodeEvidence, CodeSlice, IndexedFile, InterviewTurnRecord } from '@codegrill/shared';
 
 export interface EvidenceVerificationResult {
   valid: boolean;
@@ -6,8 +6,89 @@ export interface EvidenceVerificationResult {
   matchedFile?: IndexedFile;
 }
 
+const MAX_SLICE_LINES = 80;
+
 export function evidenceKey(evidence: Pick<CodeEvidence, 'filePath' | 'symbolName'>): string {
   return `${evidence.filePath}::${evidence.symbolName}`;
+}
+
+export function buildGitHubLineUrl(
+  owner: string,
+  repo: string,
+  commitSha: string,
+  filePath: string,
+  startLine: number,
+  endLine: number,
+): string {
+  const encodedPath = filePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  return `https://github.com/${owner}/${repo}/blob/${commitSha}/${encodedPath}#L${startLine}-L${endLine}`;
+}
+
+export function buildCodeSlice(params: {
+  owner: string;
+  repo: string;
+  commitSha: string;
+  file: IndexedFile;
+  startLine: number;
+  endLine: number;
+  contextLines?: number;
+}): CodeSlice {
+  const contextLines = params.contextLines ?? 5;
+  const rawSource = params.file.fullContent ?? params.file.previewSnippet;
+  const allLines = rawSource.split(/\r?\n/);
+  const totalLines = Math.max(1, allLines.length);
+
+  const highlightStart = Math.max(1, Math.min(params.startLine, totalLines));
+  const highlightEnd = Math.max(highlightStart, Math.min(params.endLine, totalLines));
+
+  const windowStart = Math.max(1, highlightStart - contextLines);
+  let windowEnd = Math.min(totalLines, highlightEnd + contextLines);
+  if (windowEnd - windowStart + 1 > MAX_SLICE_LINES) {
+    windowEnd = windowStart + MAX_SLICE_LINES - 1;
+  }
+
+  const lines = [];
+  for (let ln = windowStart; ln <= windowEnd; ln += 1) {
+    lines.push({
+      lineNumber: ln,
+      content: allLines[ln - 1] ?? '',
+    });
+  }
+
+  return {
+    startLine: windowStart,
+    endLine: windowEnd,
+    highlightStart,
+    highlightEnd,
+    totalLines,
+    lines,
+    githubUrl: buildGitHubLineUrl(
+      params.owner,
+      params.repo,
+      params.commitSha,
+      params.file.path,
+      highlightStart,
+      highlightEnd,
+    ),
+  };
+}
+
+export function countConsecutiveSameFileTurns(turns: InterviewTurnRecord[]): number {
+  const last = turns[turns.length - 1];
+  if (!last) return 0;
+  const targetPath = last.evidence.filePath;
+  let count = 0;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turns[i]?.evidence.filePath === targetPath) {
+      count += 1;
+    } else {
+      break;
+    }
+  }
+  return count;
 }
 
 export function verifyCodeEvidence(
@@ -70,8 +151,8 @@ export function verifyCodeEvidence(
 export function pickFallbackEvidence(
   indexedFiles: IndexedFile[],
   usedKeys: Set<string>,
-): { evidence: CodeEvidence; codeSnippet: string } {
-  const candidates: Array<{ evidence: CodeEvidence; codeSnippet: string }> = [];
+): { evidence: CodeEvidence; codeSnippet: string; file?: IndexedFile } {
+  const candidates: Array<{ evidence: CodeEvidence; codeSnippet: string; file: IndexedFile }> = [];
 
   for (const file of indexedFiles) {
     if (file.symbols.length > 0) {
@@ -83,7 +164,9 @@ export function pickFallbackEvidence(
             startLine: Math.max(1, sym.startLine),
             endLine: Math.max(sym.startLine, Math.min(sym.endLine, Math.max(1, file.lineCount))),
           },
-          codeSnippet: file.previewSnippet || `// ${file.path} [L${sym.startLine}-L${sym.endLine}]\n${sym.signature}`,
+          codeSnippet:
+            file.previewSnippet || `// ${file.path} [L${sym.startLine}-L${sym.endLine}]\n${sym.signature}`,
+          file,
         });
       }
     } else {
@@ -95,6 +178,7 @@ export function pickFallbackEvidence(
           endLine: Math.max(1, Math.min(24, file.lineCount)),
         },
         codeSnippet: file.previewSnippet || `// ${file.path}`,
+        file,
       });
     }
   }

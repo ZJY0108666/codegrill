@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { IndexedFile } from '@codegrill/shared';
-import { pickFallbackEvidence, verifyCodeEvidence } from '../evidence-verifier';
+import type { IndexedFile, InterviewTurnRecord } from '@codegrill/shared';
+import {
+  buildCodeSlice,
+  countConsecutiveSameFileTurns,
+  pickFallbackEvidence,
+  verifyCodeEvidence,
+} from '../evidence-verifier';
 
 const SAMPLE_FILES: IndexedFile[] = [
   {
@@ -104,5 +109,55 @@ describe('evidence-verifier', () => {
     const picked = pickFallbackEvidence(SAMPLE_FILES, used);
     expect(picked.evidence.filePath).toBe('src/auth/token.service.ts');
     expect(picked.evidence.symbolName).toBe('TokenService.verify');
+  });
+
+  it('builds exact code slices with ±5 context lines and GitHub permalink', () => {
+    const fullContent = Array.from({ length: 30 }, (_, i) => `const line_${i + 1} = ${i + 1};`).join(
+      '\n',
+    );
+    const file: IndexedFile = {
+      ...SAMPLE_FILES[0]!,
+      lineCount: 30,
+      fullContent,
+    };
+
+    const slice = buildCodeSlice({
+      owner: 'acme',
+      repo: 'demo',
+      commitSha: 'abcdef1234567890',
+      file,
+      startLine: 10,
+      endLine: 12,
+      contextLines: 5,
+    });
+
+    expect(slice.startLine).toBe(5);
+    expect(slice.endLine).toBe(17);
+    expect(slice.highlightStart).toBe(10);
+    expect(slice.highlightEnd).toBe(12);
+    expect(slice.lines).toHaveLength(13);
+    expect(slice.githubUrl).toBe(
+      'https://github.com/acme/demo/blob/abcdef1234567890/src/auth/token.service.ts#L10-L12',
+    );
+  });
+
+  it('counts consecutive trailing turns targeting the same file', () => {
+    const makeTurn = (turnIndex: number, filePath: string): InterviewTurnRecord => ({
+      turnIndex,
+      question: 'q',
+      intent: 'i',
+      evidence: { filePath, symbolName: 'fn', startLine: 1, endLine: 2 },
+      codeSnippet: '',
+      isFollowUp: false,
+    });
+
+    expect(
+      countConsecutiveSameFileTurns([
+        makeTurn(1, 'a.ts'),
+        makeTurn(2, 'b.ts'),
+        makeTurn(3, 'b.ts'),
+      ]),
+    ).toBe(2);
+    expect(countConsecutiveSameFileTurns([makeTurn(1, 'b.ts'), makeTurn(2, 'a.ts')])).toBe(1);
   });
 });

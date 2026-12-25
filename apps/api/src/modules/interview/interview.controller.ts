@@ -97,7 +97,9 @@ export class InterviewController {
     res.flushHeaders?.();
 
     try {
-      const updated = await this.interviewService.submitAnswer(id, body);
+      const updated = await this.interviewService.submitAnswerWithProgress(id, body, (evt) => {
+        writeSseEvent(res, evt);
+      });
 
       if (updated.status === 'COMPLETED') {
         writeSseEvent(res, { type: 'report_ready', session: updated });

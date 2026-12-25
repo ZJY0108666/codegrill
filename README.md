@@ -1,69 +1,66 @@
 # CodeGrill
 
+[![CI](https://github.com/ZJY0108666/codegrill/actions/workflows/ci.yml/badge.svg)](https://github.com/ZJY0108666/codegrill/actions/workflows/ci.yml)
+
 **基于真实公开 GitHub 仓库的硬核 AI 模拟面试官。**
 
-输入目标岗位 JD 与公开 GitHub 仓库链接，静态解析仓库结构、依赖清单与 AST 骨架，针对你代码里的真实实现进行 6 轮追问拷打，并输出《面试盲区诊断 + 简历 STAR 改写建议》。
+输入目标岗位 JD 与公开 GitHub 仓库链接，静态解析仓库结构、依赖清单与 AST 骨架，针对你代码里的真实实现进行 6 轮流式追问拷打，并输出《面试盲区诊断 + 简历 STAR 改写建议》。
 
-> **当前状态**：`Phase 0`（需求验证与 Monorepo 工程脚手架已完成；代码静态解析与多轮追问引擎将在 Phase 1–2 接入）。
+> **当前状态**：`v1.0 MVP Ready`（Phase 0–3 全部完成：静态代码解析引擎 + 6 轮 SSE 拷打 + 代码证据强校验 + STAR 报告导出 + Redis 原子限流熔断 + Docker/Caddy 部署与 CI）。
+
+## 核心特性
+
+1. **四级漏斗静态解析（零代码执行）**：严格 `https://github.com/<owner>/<repo>` 白名单防 SSRF，硬限制 `≤ 50MB` / `≤ 3,000` 文件；通过 GitHub REST API 拉取 Git Trees，结合中英文工程关键词打分精选 Top 12 核心文件，提取 TS/JS（官方 Compiler API）及 Python/Go/Java 结构符号并硬裁剪 `Repo Map ≤ 4k tokens`。
+2. **代码证据强校验防幻觉**：要求 LLM 每道追问与诊断盲区都绑定真实的 `filePath` / `symbolName` / `startLine-endLine`；后端强校验存在性与行号范围，失败自动带错重试 1 次，仍失败则确定性回退至真实索引符号。
+3. **防 Prompt Injection 与双模 LLM 路由**：所有外部源码均隔离在 `<untrusted_repo_content>` 标签内；支持 OpenAI 兼容双模型路由（配置 `LLM_API_KEY` 即启用真实模型），未配置 Key 时自动运行确定性 Mock 模式供零成本本地演示。
+4. **生产级成本熔断与部署**：内置 `RateLimitGuard`（Redis `INCR` + `EXPIRE` 原子计数，生产环境 Redis 故障时严格 **fail-closed** 保护账单）；附完整 Dockerfiles、Caddy SSE 无缓冲反代配置与 GitHub Actions CI。
 
 ## 系统架构
 
 ```mermaid
 flowchart LR
-    U["用户浏览器"] --> W["Next.js Web (apps/web)"]
-    W -->|"REST / SSE 流式"| A["NestJS API (apps/api)"]
-    A --> PG[("PostgreSQL (Prisma)")]
-    A --> R[("Redis (缓存 / 限流 / BullMQ)")]
-    R --> Q["解析 Worker"]
-    Q --> GH["GitHub API (Trees & Blobs)"]
-    Q --> TS["Tree-sitter AST"]
-    A --> LLM["OpenAI 兼容双模型路由"]
+    U["用户浏览器"] --> C["Caddy (HTTPS / SSE flush_interval -1)"]
+    C --> W["Next.js Web (apps/web)"]
+    C -->|"REST / SSE 流式"| A["NestJS API (apps/api)"]
+    A --> PG[("PostgreSQL (Prisma Schema)")]
+    A --> R[("Redis (缓存 / 原子限流)")]
+    A --> GH["GitHub REST API (只读)"]
+    A --> AST["TS Compiler API / 多语言符号提取"]
+    A --> LLM["OpenAI 兼容双模型路由 / Mock 降级"]
 ```
 
 ## 技术栈
 
 - **Monorepo**：`pnpm` workspace
-- **前端 (`apps/web`)**：Next.js (App Router) · React · TypeScript · Tailwind CSS
-- **后端 (`apps/api`)**：NestJS · TypeScript · Prisma · BullMQ
-- **共享契约 (`packages/shared`)**：Zod Schema · DTO · 标准错误码
-- **数据与缓存**：PostgreSQL · Redis
-- **部署形态**：Docker Compose + Caddy/Nginx 自动 HTTPS
-
-## 目录结构
-
-```text
-codegrill/
-├── apps/
-│   ├── web/            # Next.js 前端
-│   └── api/            # NestJS 后端 & Prisma Schema
-├── packages/
-│   └── shared/         # 前后端共享 Zod Schema / URL 安全校验 / 错误码
-├── docs/               # Phase 0 需求验证材料与设计文档
-├── scripts/            # 密钥防泄漏扫描等工程脚本
-├── docker-compose.yml  # 本地 PostgreSQL + Redis
-├── ROADMAP.md          # P0 / P1 总路线图
-├── PROJECT_PLAN.md     # MVP 边界、里程碑与风控预案
-└── AGENTS.md           # 工程规范与质量门禁（唯一源头）
-```
+- **前端 (`apps/web`)**：Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS
+- **后端 (`apps/api`)**：NestJS 11 · TypeScript · Prisma · ioredis · Zod
+- **共享契约 (`packages/shared`)**：Zod Schema · URL SSRF 防护 · SSE 事件契约 · 标准错误码
+- **部署与工程化**：Docker Compose · Caddy · GitHub Actions CI · Vitest · ESLint · 密钥防泄漏扫描
 
 ## 本地快速启动
 
 ```bash
-# 1. 复制环境变量模板（按需填入密钥，切勿提交 .env）
+# 1. 复制环境变量模板（不填 LLM_API_KEY 也能跑通完整 6 轮离线 Mock 流程）
 cp .env.example .env
 
-# 2. 启动 PostgreSQL 与 Redis（需安装 Docker）
-docker compose up -d
-
-# 3. 安装依赖并运行全套检查
+# 2. 安装依赖
 pnpm install
+
+# 3. 运行全套构建与质量门禁
 pnpm build
 pnpm verify
+
+# 4. 分别启动后端（3001）与前端（3000）
+pnpm dev:api
+pnpm dev:web
 ```
+
+生产环境单机 Docker 部署见 [`docs/deployment.md`](./docs/deployment.md)。
 
 ## 文档导航
 
 - [项目总路线图 (`ROADMAP.md`)](./ROADMAP.md)
 - [产品与 MVP 计划 (`PROJECT_PLAN.md`)](./PROJECT_PLAN.md)
 - [工程规范与质量门禁 (`AGENTS.md`)](./AGENTS.md)
+- [单机生产部署指南 (`docs/deployment.md`)](./docs/deployment.md)
 - [Phase 0 需求验证材料 (`docs/phase0-validation.md`)](./docs/phase0-validation.md)

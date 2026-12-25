@@ -2,10 +2,12 @@
 
 import { useState } from 'react';
 import {
-  AnalyzeRepoRequestSchema,
+  CreateInterviewRequestSchema,
   REPO_LIMITS,
   type ApiErrorPayload,
+  type InterviewRounds,
   type InterviewSessionState,
+  type InterviewStrictness,
   type RepoAnalysisResult,
   type TargetRole,
 } from '@codegrill/shared';
@@ -46,6 +48,14 @@ const SAMPLE_REPOS: Array<{ label: string; url: string; role: TargetRole; jd: st
   },
 ];
 
+const STRICTNESS_OPTIONS: Array<{ value: InterviewStrictness; label: string; hint: string }> = [
+  { value: 'gentle', label: '引导型', hint: '友好启发' },
+  { value: 'standard', label: '常规技术面', hint: '标准深挖' },
+  { value: 'pressure', label: '压力深挖型', hint: '直戳漏洞' },
+];
+
+const ROUND_OPTIONS: InterviewRounds[] = [4, 6, 8];
+
 const PIPELINE_STEPS = [
   {
     step: '01',
@@ -59,8 +69,8 @@ const PIPELINE_STEPS = [
   },
   {
     step: '03',
-    title: '6 轮代码证据追问',
-    desc: 'SSE 流式输出，每道追问绑定真实 filePath / symbolName / 行号并通过存在性校验。',
+    title: '自适应连环深挖追问',
+    desc: '先评估回答深度，含糊则锁定同一段代码再追问（最多连追 2 轮），配合真行号高亮定位。',
   },
   {
     step: '04',
@@ -74,17 +84,25 @@ const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'
 export default function HomePage() {
   const [repoUrl, setRepoUrl] = useState('');
   const [targetRole, setTargetRole] = useState<TargetRole>('fullstack');
+  const [strictness, setStrictness] = useState<InterviewStrictness>('standard');
+  const [maxTurns, setMaxTurns] = useState<InterviewRounds>(6);
+  const [focusNote, setFocusNote] = useState('');
   const [jdText, setJdText] = useState('');
-  const [status, setStatus] = useState<'idle' | 'loading-interview' | 'loading-analyze' | 'success' | 'error'>('idle');
+  const [status, setStatus] = useState<
+    'idle' | 'loading-interview' | 'loading-analyze' | 'success' | 'error'
+  >('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [result, setResult] = useState<RepoAnalysisResult | null>(null);
   const [session, setSession] = useState<InterviewSessionState | null>(null);
   const [showRepoMap, setShowRepoMap] = useState(false);
 
   const validateInput = () => {
-    const parsed = AnalyzeRepoRequestSchema.safeParse({
+    const parsed = CreateInterviewRequestSchema.safeParse({
       repoUrl,
       targetRole,
+      strictness,
+      maxTurns,
+      focusNote,
       jdText,
     });
     if (!parsed.success) {
@@ -144,7 +162,11 @@ export default function HomePage() {
       const response = await fetch(`${API_BASE_URL}/api/repos/analyze`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: JSON.stringify({
+          repoUrl: data.repoUrl,
+          targetRole: data.targetRole,
+          jdText: data.jdText,
+        }),
       });
 
       if (!response.ok) {
@@ -191,14 +213,14 @@ export default function HomePage() {
         <div>
           <div className="mb-3 inline-flex items-center gap-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-xs text-emerald-300">
             <Terminal className="h-3.5 w-3.5" />
-            Phase 2 Ready · 6 轮代码驱动追问 · 证据强校验 · STAR 诊断报告
+            Sprint 1 · 精准行切片高亮 · 自适应连环深挖 · 实时 SSE 阶段
           </div>
           <h1 className="text-3xl font-semibold tracking-tight text-slate-50 md:text-4xl">
             CodeGrill
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400 md:text-base">
-            基于真实公开 GitHub 仓库的硬核 AI 模拟面试官。不问通用八股，只针对你代码里的真实实现、
-            并发与边界取舍追问 6 轮。
+            基于真实公开 GitHub 仓库的硬核 AI 模拟面试官。不问通用八股，只盯着你某一行真实代码与
+            回答漏洞连环深挖。
           </p>
         </div>
         <div className="flex items-center gap-2 font-mono text-xs text-slate-400">
@@ -228,7 +250,7 @@ export default function HomePage() {
               <div className="mb-5 flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-base font-medium text-slate-100">
                   <GitBranch className="h-4 w-4 text-slate-400" />
-                  发起 6 轮代码拷打模拟面试
+                  配置你的模拟面试
                 </h2>
                 <span className="font-mono text-xs text-slate-500">POST /api/interviews</span>
               </div>
@@ -258,21 +280,64 @@ export default function HomePage() {
                 className="mb-4 w-full rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 font-mono text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
               />
 
+              <div className="mb-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium text-slate-300">目标方向</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['frontend', 'backend', 'fullstack'] as const).map((role) => (
+                      <button
+                        key={role}
+                        type="button"
+                        onClick={() => setTargetRole(role)}
+                        className={`rounded border px-2 py-1.5 font-mono text-xs transition ${
+                          targetRole === role
+                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                            : 'border-slate-700 bg-[#0b0e14] text-slate-400 hover:border-slate-600'
+                        }`}
+                      >
+                        {role}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium text-slate-300">面试轮数</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {ROUND_OPTIONS.map((rounds) => (
+                      <button
+                        key={rounds}
+                        type="button"
+                        onClick={() => setMaxTurns(rounds)}
+                        className={`rounded border px-2 py-1.5 font-mono text-xs transition ${
+                          maxTurns === rounds
+                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                            : 'border-slate-700 bg-[#0b0e14] text-slate-400 hover:border-slate-600'
+                        }`}
+                      >
+                        {rounds} 轮
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
               <div className="mb-4">
-                <span className="mb-1.5 block text-xs font-medium text-slate-300">目标岗位方向</span>
+                <span className="mb-1.5 block text-xs font-medium text-slate-300">面试严格度</span>
                 <div className="grid grid-cols-3 gap-2">
-                  {(['frontend', 'backend', 'fullstack'] as const).map((role) => (
+                  {STRICTNESS_OPTIONS.map((opt) => (
                     <button
-                      key={role}
+                      key={opt.value}
                       type="button"
-                      onClick={() => setTargetRole(role)}
-                      className={`rounded border px-3 py-1.5 font-mono text-xs transition ${
-                        targetRole === role
-                          ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                      onClick={() => setStrictness(opt.value)}
+                      className={`rounded border px-2.5 py-2 text-left transition ${
+                        strictness === opt.value
+                          ? 'border-violet-500/70 bg-violet-500/15 text-violet-200'
                           : 'border-slate-700 bg-[#0b0e14] text-slate-400 hover:border-slate-600'
                       }`}
                     >
-                      {role}
+                      <div className="text-xs font-medium">{opt.label}</div>
+                      <div className="text-[10px] text-slate-500">{opt.hint}</div>
                     </button>
                   ))}
                 </div>
@@ -283,11 +348,27 @@ export default function HomePage() {
               </label>
               <textarea
                 id="jdText"
-                rows={5}
+                rows={4}
                 value={jdText}
                 onChange={(e) => setJdText(e.target.value)}
                 placeholder="粘贴招聘 JD 中的岗位职责与任职要求，用于核心文件相关性打分与追问侧重..."
-                className="mb-5 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+                className="mb-4 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+              />
+
+              <label
+                className="mb-1.5 block text-xs font-medium text-slate-300"
+                htmlFor="focusNote"
+              >
+                自述 / 重点考察方向（选填，最多 500 字）
+              </label>
+              <input
+                id="focusNote"
+                type="text"
+                maxLength={500}
+                value={focusNote}
+                onChange={(e) => setFocusNote(e.target.value)}
+                placeholder="例如：我主要负责缓存与鉴权模块，请重点追问并发一致性"
+                className="mb-5 w-full rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
               />
 
               <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -304,7 +385,7 @@ export default function HomePage() {
                   ) : (
                     <>
                       <Play className="h-4 w-4" />
-                      开始 6 轮模拟面试
+                      开始 {maxTurns} 轮模拟面试
                     </>
                   )}
                 </button>
@@ -373,7 +454,7 @@ export default function HomePage() {
                 <ul className="mt-2 list-disc space-y-1 pl-4">
                   <li>绝不执行目标仓库任何代码、依赖安装或构建脚本</li>
                   <li>严格 GitHub URL 白名单防 SSRF，禁止内网地址与路径穿越</li>
-                  <li>源码片段一律放入不可信隔离标签，防止 Prompt Injection</li>
+                  <li>源码与用户自述一律放入不可信隔离标签，防 Prompt Injection</li>
                 </ul>
               </div>
             </aside>

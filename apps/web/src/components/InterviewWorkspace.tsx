@@ -5,16 +5,19 @@ import {
   SubmitAnswerRequestSchema,
   type InterviewSessionState,
   type SseInterviewEvent,
+  type TurnEvaluation,
 } from '@codegrill/shared';
 import {
   AlertCircle,
-  Code2,
+  ChevronDown,
+  ChevronRight,
+  Flame,
   Loader2,
   RotateCcw,
   Send,
-  ShieldCheck,
   Terminal,
 } from 'lucide-react';
+import { CodeEvidencePanel } from './CodeEvidencePanel';
 
 interface InterviewWorkspaceProps {
   apiBaseUrl: string;
@@ -22,6 +25,12 @@ interface InterviewWorkspaceProps {
   onSessionUpdate: (next: InterviewSessionState) => void;
   onReset: () => void;
 }
+
+const STRICTNESS_LABELS: Record<InterviewSessionState['strictness'], string> = {
+  gentle: '引导型',
+  standard: '常规技术面',
+  pressure: '压力深挖型',
+};
 
 export function InterviewWorkspace({
   apiBaseUrl,
@@ -31,14 +40,25 @@ export function InterviewWorkspace({
 }: InterviewWorkspaceProps) {
   const [answer, setAnswer] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
+  const [stageMessage, setStageMessage] = useState('');
   const [streamingText, setStreamingText] = useState('');
   const [streamingTurnIndex, setStreamingTurnIndex] = useState<number | null>(null);
+  const [liveEvaluations, setLiveEvaluations] = useState<Record<number, TurnEvaluation>>({});
+  const [expandedFeedback, setExpandedFeedback] = useState<Record<number, boolean>>({});
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number>(session.currentTurn);
 
   const inspectedTurn =
     session.turns.find((t) => t.turnIndex === selectedTurnIndex) ??
     session.turns[session.turns.length - 1];
+
+  const inspectedFile = inspectedTurn
+    ? session.repoAnalysis.indexedFiles.find((f) => f.path === inspectedTurn.evidence.filePath)
+    : undefined;
+
+  const toggleFeedback = (turnIndex: number) => {
+    setExpandedFeedback((prev) => ({ ...prev, [turnIndex]: !prev[turnIndex] }));
+  };
 
   const handleSubmit = async (event?: React.FormEvent) => {
     event?.preventDefault();
@@ -52,6 +72,7 @@ export function InterviewWorkspace({
 
     setErrorMessage('');
     setIsStreaming(true);
+    setStageMessage('正在提交回答并启动评估管线…');
     setStreamingText('');
     setStreamingTurnIndex(null);
 
@@ -88,17 +109,23 @@ export function InterviewWorkspace({
           if (!dataLine) continue;
 
           const evt = JSON.parse(dataLine) as SseInterviewEvent;
-          if (evt.type === 'turn_chunk') {
+          if (evt.type === 'stage') {
+            setStageMessage(evt.message);
+          } else if (evt.type === 'turn_evaluated') {
+            setLiveEvaluations((prev) => ({ ...prev, [evt.turnIndex]: evt.evaluation }));
+          } else if (evt.type === 'turn_chunk') {
             setStreamingTurnIndex(evt.turnIndex);
             setStreamingText((prev) => prev + evt.delta);
           } else if (evt.type === 'turn_ready') {
             setAnswer('');
+            setStageMessage('');
             setStreamingText('');
             setStreamingTurnIndex(null);
             setSelectedTurnIndex(evt.session.currentTurn);
             onSessionUpdate(evt.session);
           } else if (evt.type === 'report_ready') {
             setAnswer('');
+            setStageMessage('');
             setStreamingText('');
             setStreamingTurnIndex(null);
             onSessionUpdate(evt.session);
@@ -108,7 +135,7 @@ export function InterviewWorkspace({
         }
       }
     } catch {
-      setErrorMessage('流式连接中断，请确认后端服务正在运行后重试。');
+      setErrorMessage('流式连接中断，你的回答已保留，请确认后端服务运行后重试。');
     } finally {
       setIsStreaming(false);
     }
@@ -117,7 +144,7 @@ export function InterviewWorkspace({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#11161f] px-5 py-3.5">
-        <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+        <div className="flex flex-wrap items-center gap-2.5 font-mono text-xs">
           <span className="inline-flex items-center gap-1.5 text-slate-100">
             <Terminal className="h-4 w-4 text-emerald-400" />
             {session.owner}/{session.repo}@{session.commitSha.slice(0, 7)}
@@ -127,6 +154,9 @@ export function InterviewWorkspace({
           </span>
           <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
             {session.targetRole}
+          </span>
+          <span className="rounded border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-violet-300">
+            {STRICTNESS_LABELS[session.strictness]}
           </span>
           <span
             className={`rounded border px-2 py-0.5 ${
@@ -150,43 +180,115 @@ export function InterviewWorkspace({
 
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="flex flex-col rounded-lg border border-slate-800 bg-[#11161f] lg:col-span-7">
-          <div className="max-h-[540px] flex-1 space-y-5 overflow-y-auto p-5">
-            {session.turns.map((turn) => (
-              <div key={turn.turnIndex} className="space-y-3">
-                <div
-                  className={`rounded-lg border p-4 transition ${
-                    inspectedTurn?.turnIndex === turn.turnIndex
-                      ? 'border-emerald-500/40 bg-[#0b0e14]'
-                      : 'border-slate-800 bg-[#0b0e14]/70'
-                  }`}
-                >
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
-                    <span className="text-emerald-400">
-                      面试官 · 第 {turn.turnIndex} / {session.maxTurns} 轮
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTurnIndex(turn.turnIndex)}
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-sky-300 hover:border-sky-500/60"
-                    >
-                      {turn.evidence.filePath}:L{turn.evidence.startLine}-L{turn.evidence.endLine}
-                    </button>
-                  </div>
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
-                    {turn.question}
-                  </p>
-                </div>
+          <div className="max-h-[560px] flex-1 space-y-5 overflow-y-auto p-5">
+            {session.turns.map((turn) => {
+              const evaluation = turn.evaluation ?? liveEvaluations[turn.turnIndex];
+              const isOpen = Boolean(expandedFeedback[turn.turnIndex]);
 
-                {turn.userAnswer && (
-                  <div className="ml-6 rounded-lg border border-slate-700/80 bg-slate-900/60 p-3.5">
-                    <p className="mb-1 font-mono text-[11px] text-slate-400">你的回答</p>
-                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-200">
-                      {turn.userAnswer}
+              return (
+                <div key={turn.turnIndex} className="space-y-3">
+                  <div
+                    className={`rounded-lg border p-4 transition ${
+                      inspectedTurn?.turnIndex === turn.turnIndex
+                        ? 'border-emerald-500/40 bg-[#0b0e14]'
+                        : 'border-slate-800 bg-[#0b0e14]/70'
+                    }`}
+                  >
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <span className="text-emerald-400">
+                          面试官 · 第 {turn.turnIndex} / {session.maxTurns} 轮
+                        </span>
+                        {turn.isFollowUp && (
+                          <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-300">
+                            <Flame className="h-3 w-3" />
+                            连环深挖
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTurnIndex(turn.turnIndex)}
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-sky-300 hover:border-sky-500/60"
+                      >
+                        {turn.evidence.filePath}:L{turn.evidence.startLine}-L{turn.evidence.endLine}
+                      </button>
+                    </div>
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
+                      {turn.question}
                     </p>
                   </div>
-                )}
+
+                  {turn.userAnswer && (
+                    <div className="ml-6 space-y-2">
+                      <div className="rounded-lg border border-slate-700/80 bg-slate-900/60 p-3.5">
+                        <p className="mb-1 font-mono text-[11px] text-slate-400">你的回答</p>
+                        <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-200">
+                          {turn.userAnswer}
+                        </p>
+                      </div>
+
+                      {evaluation && (
+                        <div className="rounded border border-slate-800 bg-[#0b0e14] px-3 py-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => toggleFeedback(turn.turnIndex)}
+                            className="flex w-full items-center justify-between gap-2 text-left"
+                          >
+                            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300">
+                              {isOpen ? (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              )}
+                              即时复盘 · 深度评分{' '}
+                              <span
+                                className={
+                                  evaluation.depthScore >= 4
+                                    ? 'text-emerald-400'
+                                    : evaluation.depthScore === 3
+                                      ? 'text-amber-300'
+                                      : 'text-rose-300'
+                                }
+                              >
+                                {evaluation.depthScore}/5
+                              </span>
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {evaluation.action === 'follow_up' ? '触发深挖' : '切换下题'}
+                            </span>
+                          </button>
+
+                          {isOpen && (
+                            <div className="mt-2.5 space-y-1.5 border-t border-slate-800 pt-2 text-[11px] leading-relaxed text-slate-300">
+                              <p>
+                                <span className="text-slate-500">已覆盖：</span>
+                                {evaluation.coveredPoints.join('；') || '基础思路'}
+                              </p>
+                              <p>
+                                <span className="text-amber-300">漏点：</span>
+                                {evaluation.gapSummary}
+                              </p>
+                              <p>
+                                <span className="text-emerald-300">参考思路：</span>
+                                {evaluation.referenceAnswerHint}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {isStreaming && stageMessage && (
+              <div className="flex items-center gap-2 rounded border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 font-mono text-xs text-sky-200">
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
+                <span>{stageMessage}</span>
               </div>
-            ))}
+            )}
 
             {streamingText && (
               <div className="rounded-lg border border-emerald-500/40 bg-[#0b0e14] p-4">
@@ -212,8 +314,8 @@ export function InterviewWorkspace({
               }}
               placeholder={
                 session.currentTurn >= session.maxTurns
-                  ? '最后一轮回答：提交后将自动生成《面试盲区诊断 + STAR 简历改写报告》…（Ctrl+Enter 提交）'
-                  : '输入你的技术思路、权衡考量或边界处理…（Ctrl+Enter 提交）'
+                  ? '最后一轮回答：提交后将生成《盲区诊断 + STAR 简历改写报告》…（Ctrl+Enter 提交）'
+                  : '输入你的技术思路、边界兜底或量化取舍…若回答含糊将触发连环深挖（Ctrl+Enter 提交）'
               }
               className="mb-3 w-full resize-none rounded border border-slate-700 bg-[#0b0e14] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
             />
@@ -236,9 +338,7 @@ export function InterviewWorkspace({
               {isStreaming ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  {session.currentTurn >= session.maxTurns
-                    ? '正在生成盲区诊断与 STAR 报告…'
-                    : '正在核验代码证据并流式生成下一轮追问…'}
+                  {stageMessage || '处理中…'}
                 </>
               ) : (
                 <>
@@ -252,35 +352,7 @@ export function InterviewWorkspace({
 
         <aside className="flex flex-col gap-4 lg:col-span-5">
           {inspectedTurn && (
-            <div className="rounded-lg border border-slate-800 bg-[#11161f] p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="flex items-center gap-2 text-sm font-medium text-slate-100">
-                  <Code2 className="h-4 w-4 text-sky-400" />
-                  当前拷打代码证据
-                </h3>
-                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-400">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  已校验
-                </span>
-              </div>
-
-              <div className="mb-3 space-y-1.5 rounded border border-slate-800 bg-[#0b0e14] p-3 font-mono text-xs">
-                <p className="break-all text-emerald-300">{inspectedTurn.evidence.filePath}</p>
-                <p className="text-slate-300">
-                  symbol: <span className="text-sky-300">{inspectedTurn.evidence.symbolName}</span>{' '}
-                  <span className="text-slate-500">
-                    [L{inspectedTurn.evidence.startLine}-L{inspectedTurn.evidence.endLine}]
-                  </span>
-                </p>
-                <p className="font-sans text-[11px] text-slate-400">
-                  考察意图：{inspectedTurn.intent}
-                </p>
-              </div>
-
-              <pre className="max-h-[380px] overflow-auto rounded border border-slate-800 bg-[#0b0e14] p-3 font-mono text-[11px] leading-relaxed text-slate-300">
-                {inspectedTurn.codeSnippet}
-              </pre>
-            </div>
+            <CodeEvidencePanel turn={inspectedTurn} indexedFile={inspectedFile} />
           )}
         </aside>
       </div>

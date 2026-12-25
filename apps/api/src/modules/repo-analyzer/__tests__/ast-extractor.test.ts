@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import { REPO_LIMITS } from '@codegrill/shared';
+import { buildRepoMap, estimateTokens, extractSymbols } from '../ast-extractor';
+
+describe('ast-extractor', () => {
+  it('extracts TypeScript symbols with exact 1-based line numbers', () => {
+    const tsCode = [
+      'export interface TokenPayload {',
+      '  sub: string;',
+      '}',
+      '',
+      'export class AuthService {',
+      '  verifyToken(token: string): boolean {',
+      '    return token.length > 0;',
+      '  }',
+      '}',
+      '',
+      'export const hashKey = (raw: string): string => {',
+      '  return raw.trim();',
+      '};',
+    ].join('\n');
+
+    const symbols = extractSymbols('src/auth.ts', 'typescript', tsCode);
+    expect(symbols.map((s) => `${s.kind}:${s.name}:L${s.startLine}-L${s.endLine}`)).toEqual([
+      'interface:TokenPayload:L1-L3',
+      'class:AuthService:L5-L9',
+      'method:AuthService.verifyToken:L6-L8',
+      'function:hashKey:L11-L13',
+    ]);
+  });
+
+  it('extracts Python class and method symbols accurately', () => {
+    const pyCode = [
+      'class Router:',
+      '    def register(self, path):',
+      '        return path',
+      '',
+      'async def handle_request(req):',
+      '    return req',
+    ].join('\n');
+
+    const symbols = extractSymbols('app/router.py', 'python', pyCode);
+    expect(symbols.map((s) => `${s.kind}:${s.name}:L${s.startLine}-L${s.endLine}`)).toEqual([
+      'class:Router:L1-L3',
+      'method:Router.register:L2-L3',
+      'function:handle_request:L5-L6',
+    ]);
+  });
+
+  it('extracts Go struct, interface, function, and method symbols', () => {
+    const goCode = [
+      'type Engine struct {',
+      '    Name string',
+      '}',
+      '',
+      'func NewEngine() *Engine {',
+      '    return &Engine{}',
+      '}',
+      '',
+      'func (e *Engine) Run(addr string) error {',
+      '    return nil',
+      '}',
+    ].join('\n');
+
+    const symbols = extractSymbols('gin.go', 'go', goCode);
+    expect(symbols.map((s) => `${s.kind}:${s.name}:L${s.startLine}-L${s.endLine}`)).toEqual([
+      'struct:Engine:L1-L3',
+      'function:NewEngine:L5-L7',
+      'method:Run:L9-L11',
+    ]);
+  });
+
+  it('extracts Java class and method symbols', () => {
+    const javaCode = [
+      'public class GreetingController {',
+      '    public String greeting(String name) {',
+      '        return "Hello " + name;',
+      '    }',
+      '}',
+    ].join('\n');
+
+    const symbols = extractSymbols('GreetingController.java', 'java', javaCode);
+    expect(symbols.map((s) => `${s.kind}:${s.name}:L${s.startLine}-L${s.endLine}`)).toEqual([
+      'class:GreetingController:L1-L5',
+      'method:GreetingController.greeting:L2-L4',
+    ]);
+  });
+
+  it('enforces the 4,000-token hard cap when building Repo Map for large inputs', () => {
+    const manyFiles = Array.from({ length: 12 }, (_, fileIdx) => ({
+      path: `src/module_${fileIdx}/very_long_service_name.ts`,
+      language: 'typescript' as const,
+      sizeBytes: 10_000,
+      lineCount: 400,
+      score: 20 - fileIdx,
+      scoreReasons: ['core-dir'],
+      symbols: Array.from({ length: 15 }, (__, symIdx) => ({
+        name: `handleOperationWithDetailedValidation_${fileIdx}_${symIdx}`,
+        kind: 'function' as const,
+        signature: `export async function handleOperationWithDetailedValidation_${fileIdx}_${symIdx}(payload: RequestPayloadDto, ctx: Context): Promise<Result>`,
+        startLine: symIdx * 10 + 1,
+        endLine: symIdx * 10 + 8,
+        exported: true,
+      })),
+      previewSnippet: '',
+    }));
+
+    const { repoMap, estimatedTokens } = buildRepoMap({
+      owner: 'org',
+      repo: 'big-repo',
+      commitSha: '1234567890abcdef',
+      languageSummary: { typescript: 120 },
+      manifests: [{ path: 'package.json', summary: 'deps=[a,b,c]' }],
+      readmeExcerpt: 'R'.repeat(2_000),
+      indexedFiles: manyFiles,
+    });
+
+    expect(estimatedTokens).toBeLessThanOrEqual(REPO_LIMITS.maxRepoMapTokens);
+    expect(estimateTokens(repoMap)).toBeLessThanOrEqual(REPO_LIMITS.maxRepoMapTokens);
+    expect(repoMap).toContain('# Repo Map: org/big-repo@1234567');
+  });
+});

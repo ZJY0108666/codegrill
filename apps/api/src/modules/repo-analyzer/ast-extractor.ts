@@ -1,0 +1,441 @@
+import * as ts from 'typescript';
+import {
+  REPO_LIMITS,
+  type CodeSymbol,
+  type IndexedFile,
+  type ManifestSummary,
+  type SupportedLanguage,
+} from '@codegrill/shared';
+
+const MAX_SYMBOLS_PER_FILE = 40;
+const MAX_SIGNATURE_LEN = 140;
+
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  return Math.ceil(text.length / 3.5);
+}
+
+function compactSignature(raw: string): string {
+  const oneLine = raw.replace(/\s+/g, ' ').trim();
+  if (oneLine.length <= MAX_SIGNATURE_LEN) return oneLine;
+  return `${oneLine.slice(0, MAX_SIGNATURE_LEN - 3)}...`;
+}
+
+function hasExportModifier(node: ts.Node): boolean {
+  if (!ts.canHaveModifiers(node)) return false;
+  const modifiers = ts.getModifiers(node);
+  if (!modifiers) return false;
+  return modifiers.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+}
+
+function getLineSpan(sourceFile: ts.SourceFile, node: ts.Node): { startLine: number; endLine: number } {
+  const start = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+  const end = sourceFile.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
+  return { startLine: start, endLine: Math.max(start, end) };
+}
+
+function getHeaderLine(content: string, lineIndex: number): string {
+  const lines = content.split(/\r?\n/);
+  return (lines[lineIndex] ?? '').trim();
+}
+
+function extractTypeScriptOrJsSymbols(
+  filePath: string,
+  content: string,
+  isJs: boolean,
+): CodeSymbol[] {
+  const scriptKind = filePath.endsWith('x')
+    ? isJs
+      ? ts.ScriptKind.JSX
+      : ts.ScriptKind.TSX
+    : isJs
+      ? ts.ScriptKind.JS
+      : ts.ScriptKind.TS;
+
+  const sourceFile = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, scriptKind);
+  const symbols: CodeSymbol[] = [];
+
+  const pushSymbol = (symbol: CodeSymbol): void => {
+    if (symbols.length < MAX_SYMBOLS_PER_FILE) {
+      symbols.push(symbol);
+    }
+  };
+
+  for (const statement of sourceFile.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name) {
+      const span = getLineSpan(sourceFile, statement);
+      const rawSig = getHeaderLine(content, span.startLine - 1).replace(/\{.*$/, '');
+      pushSymbol({
+        name: statement.name.text,
+        kind: 'function',
+        signature: compactSignature(rawSig || `function ${statement.name.text}()`),
+        startLine: span.startLine,
+        endLine: span.endLine,
+        exported: hasExportModifier(statement),
+      });
+      continue;
+    }
+
+    if (ts.isClassDeclaration(statement) && statement.name) {
+      const className = statement.name.text;
+      const span = getLineSpan(sourceFile, statement);
+      const classHeader = getHeaderLine(content, span.startLine - 1).replace(/\{.*$/, '');
+      pushSymbol({
+        name: className,
+        kind: 'class',
+        signature: compactSignature(classHeader || `class ${className}`),
+        startLine: span.startLine,
+        endLine: span.endLine,
+        exported: hasExportModifier(statement),
+      });
+
+      for (const member of statement.members) {
+        if (ts.isMethodDeclaration(member) && member.name) {
+          const methodName = member.name.getText(sourceFile);
+          const mSpan = getLineSpan(sourceFile, member);
+          const mHeader = getHeaderLine(content, mSpan.startLine - 1).replace(/\{.*$/, '');
+          pushSymbol({
+            name: `${className}.${methodName}`,
+            kind: 'method',
+            signature: compactSignature(mHeader || `${methodName}()`),
+            startLine: mSpan.startLine,
+            endLine: mSpan.endLine,
+            exported: hasExportModifier(statement),
+          });
+        }
+      }
+      continue;
+    }
+
+    if (ts.isInterfaceDeclaration(statement)) {
+      const span = getLineSpan(sourceFile, statement);
+      const header = getHeaderLine(content, span.startLine - 1).replace(/\{.*$/, '');
+      pushSymbol({
+        name: statement.name.text,
+        kind: 'interface',
+        signature: compactSignature(header || `interface ${statement.name.text}`),
+        startLine: span.startLine,
+        endLine: span.endLine,
+        exported: hasExportModifier(statement),
+      });
+      continue;
+    }
+
+    if (ts.isTypeAliasDeclaration(statement)) {
+      const span = getLineSpan(sourceFile, statement);
+      const header = getHeaderLine(content, span.startLine - 1);
+      pushSymbol({
+        name: statement.name.text,
+        kind: 'type',
+        signature: compactSignature(header || `type ${statement.name.text}`),
+        startLine: span.startLine,
+        endLine: span.endLine,
+        exported: hasExportModifier(statement),
+      });
+      continue;
+    }
+
+    if (ts.isVariableStatement(statement)) {
+      const exported = hasExportModifier(statement);
+      for (const decl of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
+        const isFnInit =
+          ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer);
+        if (!isFnInit && !exported) continue;
+        const span = getLineSpan(sourceFile, statement);
+        const header = getHeaderLine(content, span.startLine - 1).replace(/=>\s*\{.*$/, '=>');
+        pushSymbol({
+          name: decl.name.text,
+          kind: isFnInit ? 'function' : 'const',
+          signature: compactSignature(header),
+          startLine: span.startLine,
+          endLine: span.endLine,
+          exported,
+        });
+      }
+    }
+  }
+
+  return symbols;
+}
+
+function findBraceBlockEnd(lines: string[], startIndex: number): number {
+  let depth = 0;
+  let seenOpen = false;
+  for (let i = startIndex; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    for (let j = 0; j < line.length; j += 1) {
+      const ch = line[j];
+      if (ch === '{') {
+        depth += 1;
+        seenOpen = true;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (seenOpen && depth <= 0) {
+          return i + 1;
+        }
+      }
+    }
+  }
+  return startIndex + 1;
+}
+
+function extractPythonSymbols(content: string): CodeSymbol[] {
+  const lines = content.split(/\r?\n/);
+  const symbols: CodeSymbol[] = [];
+  let currentClass: string | null = null;
+  let currentClassIndent = -1;
+
+  for (let i = 0; i < lines.length && symbols.length < MAX_SYMBOLS_PER_FILE; i += 1) {
+    const line = lines[i] ?? '';
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    const indent = line.search(/\S/);
+    if (currentClass && indent <= currentClassIndent) {
+      currentClass = null;
+      currentClassIndent = -1;
+    }
+
+    const classMatch = /^class\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(trimmed);
+    const defMatch = /^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(trimmed);
+    if (!classMatch && !defMatch) continue;
+
+    const name = classMatch?.[1] ?? defMatch?.[1];
+    if (!name) continue;
+
+    let endLine = i + 1;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const nextLine = lines[j] ?? '';
+      const nextTrim = nextLine.trim();
+      if (!nextTrim || nextTrim.startsWith('#')) continue;
+      const nextIndent = nextLine.search(/\S/);
+      if (nextIndent <= indent) break;
+      endLine = j + 1;
+    }
+
+    const isMethod = Boolean(defMatch && currentClass && indent > currentClassIndent);
+    const fullName = isMethod && currentClass ? `${currentClass}.${name}` : name;
+
+    symbols.push({
+      name: fullName,
+      kind: classMatch ? 'class' : isMethod ? 'method' : 'function',
+      signature: compactSignature(trimmed.replace(/:$/, '')),
+      startLine: i + 1,
+      endLine,
+      exported: !name.startsWith('_'),
+    });
+
+    if (classMatch) {
+      currentClass = name;
+      currentClassIndent = indent;
+    }
+  }
+
+  return symbols;
+}
+
+function extractGoSymbols(content: string): CodeSymbol[] {
+  const lines = content.split(/\r?\n/);
+  const symbols: CodeSymbol[] = [];
+
+  for (let i = 0; i < lines.length && symbols.length < MAX_SYMBOLS_PER_FILE; i += 1) {
+    const line = lines[i] ?? '';
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('//')) continue;
+
+    const methodMatch = /^func\s+\([^)]+\)\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(trimmed);
+    const funcMatch = /^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[|\()/.exec(trimmed);
+    const structMatch = /^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+struct\b/.exec(trimmed);
+    const ifaceMatch = /^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+interface\b/.exec(trimmed);
+
+    const name = methodMatch?.[1] ?? funcMatch?.[1] ?? structMatch?.[1] ?? ifaceMatch?.[1];
+    if (!name) continue;
+
+    const endLine = findBraceBlockEnd(lines, i);
+    const kind: CodeSymbol['kind'] = methodMatch
+      ? 'method'
+      : funcMatch
+        ? 'function'
+        : structMatch
+          ? 'struct'
+          : 'interface';
+
+    symbols.push({
+      name,
+      kind,
+      signature: compactSignature(trimmed.replace(/\s*\{$/, '')),
+      startLine: i + 1,
+      endLine,
+      exported: /^[A-Z]/.test(name),
+    });
+  }
+
+  return symbols;
+}
+
+function extractJavaSymbols(content: string): CodeSymbol[] {
+  const lines = content.split(/\r?\n/);
+  const symbols: CodeSymbol[] = [];
+  let currentClass: string | null = null;
+
+  for (let i = 0; i < lines.length && symbols.length < MAX_SYMBOLS_PER_FILE; i += 1) {
+    const line = lines[i] ?? '';
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('@')) {
+      continue;
+    }
+
+    const typeMatch =
+      /^(?:public|protected|private)?\s*(?:abstract|final|static)?\s*(class|interface|record)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(
+        trimmed,
+      );
+    if (typeMatch) {
+      const kindWord = typeMatch[1];
+      const name = typeMatch[2];
+      if (!name) continue;
+      const endLine = findBraceBlockEnd(lines, i);
+      symbols.push({
+        name,
+        kind: kindWord === 'interface' ? 'interface' : 'class',
+        signature: compactSignature(trimmed.replace(/\s*\{$/, '')),
+        startLine: i + 1,
+        endLine,
+        exported: trimmed.startsWith('public '),
+      });
+      currentClass = name;
+      continue;
+    }
+
+    const methodMatch =
+      /^(public|protected|private)\s+(?:static\s+|final\s+|synchronized\s+)*[A-Za-z0-9_<>,[\].?\s]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*(?:throws\s+[^{]+)?\{?$/.exec(
+        trimmed,
+      );
+    if (methodMatch && !trimmed.includes(' new ') && !trimmed.startsWith('return ')) {
+      const visibility = methodMatch[1];
+      const methodName = methodMatch[2];
+      if (!methodName || ['if', 'for', 'while', 'switch', 'catch'].includes(methodName)) continue;
+      const endLine = trimmed.includes('{') ? findBraceBlockEnd(lines, i) : i + 1;
+      symbols.push({
+        name: currentClass ? `${currentClass}.${methodName}` : methodName,
+        kind: 'method',
+        signature: compactSignature(trimmed.replace(/\s*\{$/, '')),
+        startLine: i + 1,
+        endLine,
+        exported: visibility === 'public',
+      });
+    }
+  }
+
+  return symbols;
+}
+
+export function extractSymbols(
+  filePath: string,
+  language: SupportedLanguage,
+  content: string,
+): CodeSymbol[] {
+  if (language === 'typescript') {
+    return extractTypeScriptOrJsSymbols(filePath, content, false);
+  }
+  if (language === 'javascript') {
+    return extractTypeScriptOrJsSymbols(filePath, content, true);
+  }
+  if (language === 'python') {
+    return extractPythonSymbols(content);
+  }
+  if (language === 'go') {
+    return extractGoSymbols(content);
+  }
+  if (language === 'java') {
+    return extractJavaSymbols(content);
+  }
+  return [];
+}
+
+export function buildPreviewSnippet(content: string, maxLines = 24): string {
+  const lines = content.split(/\r?\n/).slice(0, maxLines);
+  const text = lines.join('\n');
+  return text.length > 1_200 ? `${text.slice(0, 1_200)}\n...` : text;
+}
+
+export interface BuildRepoMapInput {
+  owner: string;
+  repo: string;
+  commitSha: string;
+  languageSummary: Record<string, number>;
+  manifests: ManifestSummary[];
+  readmeExcerpt: string;
+  indexedFiles: IndexedFile[];
+}
+
+export function buildRepoMap(input: BuildRepoMapInput): {
+  repoMap: string;
+  estimatedTokens: number;
+} {
+  const maxChars = Math.floor(REPO_LIMITS.maxRepoMapTokens * 3.5);
+  const shortSha = input.commitSha.slice(0, 7);
+  const langLine = Object.entries(input.languageSummary)
+    .sort((a, b) => b[1] - a[1])
+    .map(([lang, count]) => `${lang}:${count}`)
+    .join(', ');
+
+  const headerParts = [
+    `# Repo Map: ${input.owner}/${input.repo}@${shortSha}`,
+    `Languages: ${langLine || 'unknown'}`,
+  ];
+
+  if (input.manifests.length > 0) {
+    headerParts.push('## Manifests');
+    for (const manifest of input.manifests.slice(0, 4)) {
+      headerParts.push(`- ${manifest.path}: ${compactSignature(manifest.summary)}`);
+    }
+  }
+
+  let readmeSection = '';
+  if (input.readmeExcerpt.trim()) {
+    const trimmedReadme = input.readmeExcerpt.trim().slice(0, 600);
+    readmeSection = `\n## README Excerpt\n${trimmedReadme}\n`;
+  }
+
+  const fileSections: string[] = [];
+  for (const file of input.indexedFiles) {
+    const lines = [
+      `## ${file.path} (${file.language}, ${file.lineCount} lines, score=${file.score})`,
+    ];
+    for (const sym of file.symbols.slice(0, 15)) {
+      const exp = sym.exported ? 'export ' : '';
+      lines.push(`- ${exp}${sym.kind} ${sym.name} [L${sym.startLine}-L${sym.endLine}]: ${sym.signature}`);
+    }
+    if (file.symbols.length === 0) {
+      lines.push('- (no top-level symbols extracted)');
+    }
+    fileSections.push(lines.join('\n'));
+  }
+
+  const assemble = (readme: string, sections: string[]): string =>
+    `${headerParts.join('\n')}${readme}\n## Core Files\n${sections.join('\n\n')}`.trim();
+
+  let repoMap = assemble(readmeSection, fileSections);
+
+  // Enforce hard 4k-token budget by dropping README first, then trimming lowest-score files.
+  if (repoMap.length > maxChars && readmeSection) {
+    readmeSection = '';
+    repoMap = assemble(readmeSection, fileSections);
+  }
+
+  const trimmedSections = [...fileSections];
+  while (repoMap.length > maxChars && trimmedSections.length > 1) {
+    trimmedSections.pop();
+    repoMap = assemble(readmeSection, trimmedSections);
+  }
+
+  if (repoMap.length > maxChars) {
+    repoMap = `${repoMap.slice(0, maxChars - 16)}\n... (truncated)`;
+  }
+
+  return {
+    repoMap,
+    estimatedTokens: Math.min(REPO_LIMITS.maxRepoMapTokens, estimateTokens(repoMap)),
+  };
+}

@@ -84,7 +84,7 @@ export default function HistoryPage() {
             面试历史与二刷对比
           </h1>
           <p className="mt-1.5 text-sm text-slate-400">
-            按匿名浏览器标识自动归档，同一仓库多次挑战自动计算得分变化。
+            自动记录本机历史会话，同仓库二刷展示分差。
           </p>
         </div>
       </div>
@@ -95,7 +95,7 @@ export default function HistoryPage() {
           type="text"
           value={repoQuery}
           onChange={(e) => setRepoQuery(e.target.value)}
-          placeholder="按 owner/repo 筛选历史记录…"
+          placeholder="搜索仓库名…"
           className="w-full bg-transparent text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none"
         />
       </div>

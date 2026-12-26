@@ -162,7 +162,7 @@ export function InterviewWorkspace({
   }, [answer, draftKey]);
 
   useEffect(() => {
-    if (!isStreaming) {
+    if (!isStreaming && !isFinishing) {
       setElapsedSeconds(0);
       return;
     }
@@ -171,7 +171,7 @@ export function InterviewWorkspace({
       setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [isStreaming]);
+  }, [isStreaming, isFinishing]);
 
   const inspectedTurn =
     session.turns.find((t) => t.turnIndex === selectedTurnIndex) ??
@@ -350,7 +350,7 @@ export function InterviewWorkspace({
               ) : (
                 <Flag className="h-3.5 w-3.5" />
               )}
-              {isFinishing ? '生成报告中…' : '提前交卷生成报告'}
+              {isFinishing ? `生成报告中 ${elapsedSeconds}s…` : '提前交卷生成报告'}
             </button>
           )}
           <button
@@ -587,14 +587,14 @@ export function InterviewWorkspace({
               }}
               placeholder={
                 session.currentTurn >= session.maxTurns
-                  ? '最后一轮回答：提交后将生成《盲区诊断 + STAR 简历改写报告》…（Ctrl+Enter 提交）'
-                  : '输入你的技术思路、边界兜底或量化取舍…若回答含糊将触发连环深挖（Ctrl+Enter 提交）'
+                  ? '输入最后一轮回答，提交后生成报告…'
+                  : '输入你的实现思路、边界兜底或取舍…'
               }
               className="mb-1.5 w-full resize-none rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
               <div className="flex flex-wrap items-center gap-2.5">
-                <span>Ctrl+Enter / Cmd+Enter 提交 · 草稿自动本地保存</span>
+                <span>Ctrl+Enter 提交 · 自动存草稿</span>
                 {speechSupported && (
                   <button
                     type="button"

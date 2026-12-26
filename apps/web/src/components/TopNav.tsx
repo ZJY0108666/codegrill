@@ -88,7 +88,7 @@ export function TopNav() {
 
         <span className="hidden items-center gap-1.5 pr-1 font-mono text-[10px] text-slate-400 sm:inline-flex">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-          只读 · ≤200MB
+          ≤ 200MB
         </span>
       </div>
     </header>

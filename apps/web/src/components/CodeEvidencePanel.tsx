@@ -167,7 +167,7 @@ export function CodeEvidencePanel({ turn, indexedFile, importHub }: CodeEvidence
           <span>
             {expanded
               ? `完整文件 · ${displayLines.length} 行`
-              : `精准切片（含上下 5 行语境）· 高亮 L${highlightStart}-L${highlightEnd}`}
+              : `高亮 L${highlightStart}-L${highlightEnd}`}
           </span>
           {fullLines && (
             <button

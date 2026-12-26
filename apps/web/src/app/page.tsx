@@ -84,23 +84,23 @@ const ROUND_OPTIONS: InterviewRounds[] = [4, 6, 8];
 const PIPELINE_STEPS = [
   {
     step: '01',
-    title: '准入门禁与 SSRF 拦截',
-    desc: `仅放行 HTTPS github.com 公开仓库；硬限制 ≤ ${REPO_LIMITS.maxSizeKb / 1024}MB、≤ ${REPO_LIMITS.maxFiles} 文件。`,
+    title: '仓库校验',
+    desc: `仅访问公开 GitHub 仓库（≤ ${REPO_LIMITS.maxSizeKb / 1024}MB、≤ ${REPO_LIMITS.maxFiles.toLocaleString()} 文件），支持子目录。`,
   },
   {
     step: '02',
-    title: 'Import Graph + AST 骨架',
-    desc: '过滤噪音 → 跨文件扇入度 + JD 打分选 Top 12 枢纽文件 → 提取 Repo Map（≤ 4k tokens）。',
+    title: '代码索引',
+    desc: '自动过滤噪音，按依赖权重与 JD 筛选核心文件并提取骨架。',
   },
   {
     step: '03',
-    title: '自适应连环深挖追问',
-    desc: '先评估回答深度，含糊则锁定同一段代码再追问（最多连追 2 轮），配合真行号高亮定位。',
+    title: '逐行追问',
+    desc: '围绕真实函数与行号连环深挖，支持语音口述与随时交卷。',
   },
   {
     step: '04',
-    title: '盲区诊断与 STAR 改写',
-    desc: '支持刷新恢复、历史二刷对比、代码证据归因盲区报告与 Markdown 一键导出。',
+    title: '诊断与改写',
+    desc: '输出五维雷达评分、盲区归因、中英 STAR 简历改写与弱项重练。',
   },
 ];
 
@@ -299,14 +299,13 @@ export default function HomePage() {
       <section className="mb-10 max-w-3xl">
         <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
           <Sparkles className="h-3 w-3" />
-          v2.0 · TS / JS / Python / Go / Java / Rust · 最高 200 MB / 10,000 文件 · 语音作答 &amp; 弱项重练
+          v2.0 · 6 大主流语言 · 纯静态只读
         </div>
         <h1 className="text-3xl font-semibold leading-[1.15] tracking-tight text-white sm:text-5xl">
           盯住你的真实代码，进行一场硬核模拟面试
         </h1>
         <p className="mt-4 max-w-2xl text-sm leading-relaxed text-slate-400 sm:text-base">
-          不问空泛八股。输入目标岗位 JD 与公开 GitHub 仓库链接，自动构建依赖枢纽图并提取 AST 骨架，
-          逐行追问你的实现取舍、边界兜底与架构权衡。
+          粘贴公开 GitHub 仓库与目标 JD，基于真实代码逐行追问，生成盲区诊断与简历 STAR 建议。
         </p>
       </section>
 
@@ -318,11 +317,10 @@ export default function HomePage() {
               <GitBranch className="h-4 w-4 text-emerald-400" />
               配置你的模拟面试
             </h2>
-            <span className="font-mono text-[11px] text-slate-500">实时流式解析 · 支持刷新恢复</span>
           </div>
 
           <div className="mb-5">
-            <p className="mb-2 text-[11px] font-medium text-slate-400">快速体验开源仓库</p>
+            <p className="mb-2 text-[11px] font-medium text-slate-400">示例仓库</p>
             <div className="flex flex-wrap gap-2">
               {SAMPLE_REPOS.map((sample) => {
                 const isSelected = repoUrl === sample.url;
@@ -347,7 +345,7 @@ export default function HomePage() {
           </div>
 
           <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="repoUrl">
-            公开 GitHub 仓库链接（支持 Monorepo 子目录）
+            GitHub 仓库链接
           </label>
           <input
             id="repoUrl"
@@ -428,23 +426,21 @@ export default function HomePage() {
           </div>
 
           <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="jdText">
-            目标岗位 JD（20 ~ 8,000 字）
+            目标岗位 JD
           </label>
           <textarea
             id="jdText"
             rows={4}
             value={jdText}
             onChange={(e) => setJdText(e.target.value)}
-            placeholder="粘贴招聘 JD 中的岗位职责与任职要求，用于核心文件相关性打分与追问侧重..."
+            placeholder="粘贴岗位职责与任职要求…"
             className="mb-1.5 w-full resize-none rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
           <div className="mb-5 flex items-center justify-between font-mono text-[11px] text-slate-500">
             <span>
               {jdText.trim().length > 0 && jdText.trim().length < 20 ? (
                 <span className="text-amber-300">还差 {20 - jdText.trim().length} 字</span>
-              ) : (
-                '用于核心文件相关性加权与追问侧重'
-              )}
+              ) : null}
             </span>
             <span className={`tabular-nums-text ${jdText.length > 7600 ? 'text-amber-300' : ''}`}>
               {jdText.length} / 8000
@@ -452,7 +448,7 @@ export default function HomePage() {
           </div>
 
           <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="focusNote">
-            自述 / 重点考察方向（选填，最多 500 字）
+            重点考察方向（选填）
           </label>
           <input
             id="focusNote"
@@ -580,15 +576,15 @@ export default function HomePage() {
             <ul className="mt-3 space-y-2 text-xs text-slate-400">
               <li className="flex items-start gap-2">
                 <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
-                绝不执行目标仓库任何代码、依赖安装或构建脚本
+                不克隆、不执行任何仓库代码
               </li>
               <li className="flex items-start gap-2">
                 <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
-                严格 GitHub URL 白名单防 SSRF，禁止内网地址与路径穿越
+                仅访问公开 GitHub 仓库
               </li>
               <li className="flex items-start gap-2">
                 <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
-                源码与用户自述一律放入不可信隔离标签，防 Prompt 注入
+                源码与自述隔离防注入
               </li>
             </ul>
           </SpotlightShell>

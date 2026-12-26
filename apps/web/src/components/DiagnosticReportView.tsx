@@ -82,10 +82,10 @@ function FiveDimRadarChart({
   activeDim: DimKey;
   onSelectDim: (key: DimKey) => void;
 }) {
-  const cx = 130;
-  const cy = 112;
-  const maxR = 72;
-  const labelR = 92;
+  const cx = 160;
+  const cy = 116;
+  const maxR = 70;
+  const labelR = 88;
 
   const angleAt = (idx: number) => -Math.PI / 2 + (idx * 2 * Math.PI) / 5;
   const pointAt = (idx: number, radius: number) => {
@@ -111,8 +111,8 @@ function FiveDimRadarChart({
 
   return (
     <svg
-      viewBox="0 0 260 220"
-      className="mx-auto w-full max-w-[300px]"
+      viewBox="0 0 320 232"
+      className="mx-auto w-full max-w-[340px]"
       role="img"
       aria-label="五维能力评分雷达图（点击切换维度详情）"
     >
@@ -302,6 +302,12 @@ export function DiagnosticReportView({
     URL.revokeObjectURL(url);
   };
 
+  const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
+  const displayRoundsLabel =
+    answeredCount > 0 && answeredCount < session.maxTurns
+      ? `已完成 ${answeredCount} / ${session.maxTurns} 轮作答（提前交卷）`
+      : `已完成 ${session.maxTurns} 轮代码拷打`;
+
   return (
     <div className="space-y-6">
       <SpotlightShell
@@ -310,7 +316,7 @@ export function DiagnosticReportView({
       >
         <div>
           <p className="font-mono text-xs text-emerald-400">
-            已完成 {session.maxTurns} 轮代码拷打 · {session.owner}/{session.repo}@
+            {displayRoundsLabel} · {session.owner}/{session.repo}@
             {session.commitSha.slice(0, 7)}
             {readOnly ? ' · 只读分享报告' : ''}
           </p>
@@ -389,8 +395,9 @@ export function DiagnosticReportView({
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
               <Gauge className="h-4 w-4 text-emerald-400" />
-              五维能力评分（点击/悬停维度查看扣分细则）
+              五维能力评分
             </h3>
+            <span className="font-mono text-[11px] text-slate-500 print:hidden">点击维度查看详情</span>
           </div>
           <div className="grid items-center gap-6 md:grid-cols-2">
             <FiveDimRadarChart
@@ -492,7 +499,7 @@ export function DiagnosticReportView({
       <section className="space-y-3">
         <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
           <ShieldAlert className="h-4 w-4 text-amber-400" />
-          面试盲区诊断（按代码证据归因）
+          面试盲区诊断
         </h3>
         <div className="grid gap-4 md:grid-cols-2">
           {report.blindSpots.map((spot) => (
@@ -531,7 +538,7 @@ export function DiagnosticReportView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
             <Sparkles className="h-4 w-4 text-emerald-400" />
-            简历 STAR 改写建议（可直接粘贴）
+            简历 STAR 改写
           </h3>
           {hasEnglishStars && (
             <div className="inline-flex rounded border border-slate-700 bg-[#0b0e14] p-0.5 font-mono text-xs print:hidden">
@@ -608,9 +615,14 @@ export function DiagnosticReportView({
                   <dd className="mt-0.5 leading-relaxed">{star.result}</dd>
                 </div>
               </dl>
-              <pre className="mt-3 whitespace-pre-wrap rounded border border-slate-800 bg-[#0b0e14] p-3 font-mono text-xs text-emerald-200">
-                {star.markdown}
-              </pre>
+              <details className="mt-3 print:hidden">
+                <summary className="cursor-pointer select-none font-mono text-[11px] text-slate-500 transition hover:text-emerald-300">
+                  查看可粘贴 Markdown 原文
+                </summary>
+                <pre className="mt-2 whitespace-pre-wrap rounded-xl border border-white/[0.06] bg-[#090b0f] p-3 font-mono text-xs text-emerald-200">
+                  {star.markdown}
+                </pre>
+              </details>
             </div>
           ))}
         </div>

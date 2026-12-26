@@ -15,7 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <TopNav />
         <div className="flex-1">{children}</div>
         <footer className="border-t border-white/[0.06] px-6 py-7 text-center font-mono text-[11px] text-slate-500 print:hidden">
-          CodeGrill · 纯静态只读分析，绝不执行任何目标仓库代码 · 诊断报告与 STAR 建议仅供面试练习参考
+          CodeGrill · 纯静态只读 · 诊断结果仅供面试练习参考
         </footer>
       </body>
     </html>

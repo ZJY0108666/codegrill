@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FileText,
   Flame,
   Gauge,
   Loader2,
@@ -291,6 +292,20 @@ export function DiagnosticReportView({
     void copyText(shareUrl, 'share-url');
   };
 
+  const handleCopyResumeScript = () => {
+    const lines: string[] = [
+      `## ${session.owner}/${session.repo} 面试项目话术卡（CodeGrill）`,
+      `- 综合自评：${report.overallScore}/100`,
+      '',
+      '### 核心亮点 & STAR 表达',
+      ...report.starRewrites.map((s) => s.markdown),
+      '',
+      '### 高频必考追问预警',
+      ...report.blindSpots.slice(0, 3).map((b) => `- **${b.title}**（\`${b.evidence.filePath}\`）：${b.suggestion}`),
+    ];
+    void copyText(lines.join('\n'), 'resume-script');
+  };
+
   const handleDownload = () => {
     const markdown = session.reportMarkdown ?? '';
     const blob = new window.Blob([markdown], { type: 'text/markdown;charset=utf-8' });
@@ -347,6 +362,18 @@ export function DiagnosticReportView({
           )}
           <button
             type="button"
+            onClick={handleCopyResumeScript}
+            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20 active:scale-[0.98]"
+          >
+            {copiedId === 'resume-script' ? (
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
+            ) : (
+              <FileText className="h-3.5 w-3.5" />
+            )}
+            {copiedId === 'resume-script' ? '已复制简历话术' : '复制简历话术'}
+          </button>
+          <button
+            type="button"
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.98]"
           >
@@ -391,7 +418,7 @@ export function DiagnosticReportView({
       </SpotlightShell>
 
       {report.dimensions && (
-        <SpotlightShell className="report-card" delayMs={80} innerClassName="p-6 sm:p-7">
+        <SpotlightShell className="report-card scroll-mt-24" delayMs={80} innerClassName="p-6 sm:p-7">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
               <Gauge className="h-4 w-4 text-emerald-400" />
@@ -496,7 +523,7 @@ export function DiagnosticReportView({
         </ul>
       </section>
 
-      <section className="space-y-3">
+      <section className="scroll-mt-24 space-y-3">
         <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
           <ShieldAlert className="h-4 w-4 text-amber-400" />
           面试盲区诊断
@@ -510,7 +537,7 @@ export function DiagnosticReportView({
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h4 className="text-sm font-semibold text-slate-100">{spot.title}</h4>
                 <span
-                  className={`rounded border px-2 py-0.5 font-mono text-[11px] ${
+                  className={`shrink-0 whitespace-nowrap rounded border px-2 py-0.5 font-mono text-[11px] ${
                     spot.severity === 'high'
                       ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
                       : spot.severity === 'medium'
@@ -534,7 +561,7 @@ export function DiagnosticReportView({
         </div>
       </section>
 
-      <section className="space-y-3">
+      <section className="scroll-mt-24 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-base font-medium text-slate-100">
             <Sparkles className="h-4 w-4 text-emerald-400" />

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   CreateInterviewRequestSchema,
@@ -297,9 +298,17 @@ export default function HomePage() {
   return (
     <main className="mx-auto max-w-6xl px-6 pb-20 pt-10">
       <section className="mb-10 max-w-3xl">
-        <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
-          <Sparkles className="h-3 w-3" />
-          v2.0 · 6 大主流语言 · 纯静态只读
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
+            <Sparkles className="h-3 w-3" />
+            v2.1 · 6 大主流语言 · 纯静态只读
+          </div>
+          <Link
+            href="/demo"
+            className="font-mono text-xs text-slate-400 transition hover:text-emerald-300"
+          >
+            查看示例报告 →
+          </Link>
         </div>
         <h1 className="text-3xl font-semibold leading-[1.15] tracking-tight text-white sm:text-5xl">
           盯住你的真实代码，进行一场硬核模拟面试

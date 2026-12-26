@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Flag,
   Flame,
+  Lightbulb,
   Loader2,
   Mic,
   MicOff,
@@ -78,6 +79,7 @@ export function InterviewWorkspace({
   const [expandedFeedback, setExpandedFeedback] = useState<Record<number, boolean>>({});
   const [errorMessage, setErrorMessage] = useState('');
   const [isFinishing, setIsFinishing] = useState(false);
+  const [showHint, setShowHint] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
@@ -85,6 +87,10 @@ export function InterviewWorkspace({
   const [mobileTab, setMobileTab] = useState<'chat' | 'code'>('chat');
 
   const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
+
+  useEffect(() => {
+    setShowHint(false);
+  }, [session.currentTurn]);
 
   useEffect(() => {
     const win = window as WindowWithSpeech;
@@ -280,6 +286,14 @@ export function InterviewWorkspace({
       setIsStreaming(false);
     }
   };
+
+  const activeTurn = session.turns[session.turns.length - 1];
+  const finishProgressLabel =
+    elapsedSeconds < 12
+      ? '正在汇总已答轮次并计算五维评分…'
+      : elapsedSeconds < 25
+        ? '正在校验盲区代码证据与行号范围…'
+        : '正在生成中英文 STAR 简历改写建议…';
 
   const handleFinishEarly = async () => {
     if (isStreaming || isFinishing || answeredCount < 1) return;
@@ -576,6 +590,35 @@ export function InterviewWorkspace({
           </div>
 
           <form onSubmit={handleSubmit} className="border-t border-white/[0.06] p-4 sm:p-5">
+            {isFinishing && (
+              <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 font-mono text-xs text-emerald-200">
+                <div className="flex items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
+                  <span>{finishProgressLabel}</span>
+                </div>
+                <span className="tabular-nums-text shrink-0 text-[11px] text-emerald-300/90">
+                  已耗时 {elapsedSeconds}s
+                </span>
+              </div>
+            )}
+
+            {showHint && activeTurn && (
+              <div className="mb-3 space-y-1 rounded-xl border border-amber-500/25 bg-amber-500/5 px-3.5 py-2.5 text-xs leading-relaxed text-amber-100/90">
+                <p className="font-mono text-[11px] text-amber-300">
+                  答题框架提示 · 考察点：{activeTurn.intent}
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  1. 说明 <code className="text-emerald-300">{activeTurn.evidence.symbolName}</code> 的核心职责与输入输出契约；
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  2. 补齐异常处理、超时/重试或并发竞态边界；
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  3. 点出 1 个设计取舍或可观测指标（复杂度 / 命中率 / P95）。
+                </p>
+              </div>
+            )}
+
             <textarea
               rows={3}
               value={answer}
@@ -595,6 +638,18 @@ export function InterviewWorkspace({
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span>Ctrl+Enter 提交 · 自动存草稿</span>
+                <button
+                  type="button"
+                  onClick={() => setShowHint((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] transition active:scale-[0.98] ${
+                    showHint
+                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                      : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <Lightbulb className="h-3 w-3" />
+                  {showHint ? '收起提示' : '给点提示'}
+                </button>
                 {speechSupported && (
                   <button
                     type="button"

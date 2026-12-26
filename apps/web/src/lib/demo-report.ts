@@ -1,0 +1,256 @@
+import type { ReportViewData } from '../components/DiagnosticReportView';
+
+export const DEMO_REPORT_SESSION: ReportViewData = {
+  id: 'demo-vercel-swr',
+  owner: 'vercel',
+  repo: 'swr',
+  commitSha: '8148ef0a3c92b7e1',
+  maxTurns: 4,
+  report: {
+    overallScore: 81,
+    dimensions: {
+      codeDepth: 88,
+      edgeAndFault: 72,
+      concurrencyPerf: 80,
+      architecture: 84,
+      jdAlignment: 82,
+    },
+    dimensionDetails: {
+      codeDepth: {
+        score: 88,
+        grade: 'A',
+        evidenceTurns: [1, 2],
+        rationale: '准确阐述了 useSWRHandler 的缓存键序列化与并发请求复用流程，引用函数与状态分支清晰。',
+        improvementTip: '可补充 React 18+ useSyncExternalStore 订阅机制在并发渲染下的撕裂防护细节。',
+      },
+      edgeAndFault: {
+        score: 72,
+        grade: 'B',
+        evidenceTurns: [2, 3],
+        rationale: '主流程完整，但对组件卸载后异步响应回写、网络抖动下的错误重试退避边界阐述偏概括。',
+        improvementTip: '按“异常分类 → 指数退避上限 → 卸载/过期守卫 → 用户可见降级”四步组织答案。',
+      },
+      concurrencyPerf: {
+        score: 80,
+        grade: 'A',
+        evidenceTurns: [1, 3],
+        rationale: '说清了 dedupingInterval 窗口内的重复请求合并逻辑，对全局缓存容量回收缺少量化判断。',
+        improvementTip: '补充高频 key 场景下的内存增长估算，以及对比 LRU 与 WeakMap 回收的取舍。',
+      },
+      architecture: {
+        score: 84,
+        grade: 'A',
+        evidenceTurns: [1, 4],
+        rationale: '能清楚拆解中间件责任链与核心 Hook 的职责边界，具备良好抽象视角。',
+        improvementTip: '每讲一个设计决策都补一句“放弃的备选方案及其代价”，表达会更像资深工程师。',
+      },
+      jdAlignment: {
+        score: 82,
+        grade: 'A',
+        evidenceTurns: [1, 4],
+        rationale: '紧扣 React Hooks、TypeScript 类型约束与前端缓存一致性等 JD 核心能力项。',
+        improvementTip: '将回答结论提前，先给 1 句量化或架构结论，再展开代码细节。',
+      },
+    },
+    summary:
+      '对 vercel/swr 的请求去重、缓存状态机与中间件扩展机制理解扎实；主要失分集中在极端异常边界与缓存容量回收策略，补齐故障兜底剧本后可冲击高分档。',
+    strengths: [
+      '能准确结合 src/index/use-swr.ts 的核心状态流转解释 stale-while-revalidate 策略。',
+      '对 dedupingInterval 并发请求合并与时间戳竞态保护有清晰实现认知。',
+      '理解 withMiddleware 包装链的组合模式与职责解耦优势。',
+    ],
+    blindSpots: [
+      {
+        title: '错误重试退避与取消语义阐述不够具体',
+        severity: 'high',
+        analysis: '回答覆盖了请求失败后会自动重试，但未说明最大重试次数、不可重试状态码（如 4xx）与页面切走时的中止策略。',
+        suggestion: '梳理 onErrorRetry 的触发条件、指数退避公式及与 AbortController 联动的边界处理。',
+        evidence: {
+          filePath: 'src/index/use-swr.ts',
+          symbolName: 'useSWRHandler',
+          startLine: 182,
+          endLine: 268,
+        },
+      },
+      {
+        title: '缓存容量上限与内存回收缺少约束分析',
+        severity: 'medium',
+        analysis: '重点说明了缓存写入与读取命中，未深入讨论长会话 SPA 中大量动态查询 key 的内存驻留与清理机制。',
+        suggestion: '对比 Map 全量驻留与 LRU/TTL 淘汰方案，并补充实测内存基线。',
+        evidence: {
+          filePath: 'src/_internal/utils/cache.ts',
+          symbolName: 'createCacheHelper',
+          startLine: 15,
+          endLine: 62,
+        },
+      },
+      {
+        title: '中间件异常透传与执行顺序缺少取舍说明',
+        severity: 'low',
+        analysis: '解释了 withMiddleware 如何包覆 fetcher，但未讨论多个中间件嵌套时的错误归因与类型推断成本。',
+        suggestion: '准备 1 个真实业务中间件案例（鉴权刷新或埋点耗时）并说明异常透传约定。',
+        evidence: {
+          filePath: 'src/_internal/utils/with-middleware.ts',
+          symbolName: 'withMiddleware',
+          startLine: 12,
+          endLine: 27,
+        },
+      },
+    ],
+    starRewrites: [
+      {
+        title: '前端请求去重与并发竞态治理',
+        situation: '多组件同时挂载订阅同一接口时，重复请求与乱序响应易导致页面闪烁与无效带宽消耗。',
+        task: '在不改动业务 Hook 调用方式的前提下，统一收敛并发去重与过期响应保护逻辑。',
+        action: '围绕 `useSWRHandler` 实现请求时间戳守卫与 `dedupingInterval` 窗口合并，通过共享缓存状态机同步订阅者视图。',
+        result: '有效消除同窗口重复请求与旧响应覆盖新状态的问题（填入实际减少比例：[填入实际指标]）。',
+        markdown:
+          '- **前端请求去重与竞态治理**：基于 `useSWRHandler` 设计 `dedupingInterval` 窗口合并与时间戳守卫，解决多组件重复请求与乱序回写问题（重复请求减少 `[填入实际指标]`）。',
+      },
+      {
+        title: '可组合数据请求中间件架构设计',
+        situation: '鉴权续期、错误上报与日志耗时等横切逻辑分散在各请求调用点，维护成本高。',
+        task: '抽离零侵入的扩展机制，让业务方按需组合横切能力并保持 TypeScript 类型推导完整。',
+        action: '参考 `withMiddleware` 责任链包装模式抽象统一中间件签名，明确错误透传与执行顺序契约。',
+        result: '新业务接入横切能力无需修改核心请求层，显著降低耦合与回归风险（接入模块数：[填入实际指标]）。',
+        markdown:
+          '- **数据请求中间件架构**：采用 `withMiddleware` 责任链模式抽离鉴权、上报等横切逻辑，保持完整 TS 类型推导并实现核心请求层零侵入扩展。',
+      },
+    ],
+    englishStarRewrites: [
+      {
+        title: 'Request Deduplication & Race-Condition Guard',
+        situation: 'Concurrent component mounts triggered duplicate API calls and out-of-order state overwrites.',
+        task: 'Unify in-flight deduplication and stale-response protection without breaking existing Hook ergonomics.',
+        action: 'Implemented `dedupingInterval` coalescing and timestamp guards around `useSWRHandler` backed by a shared cache helper.',
+        result: 'Eliminated duplicate in-flight fetches and stale UI flashes (fill in actual reduction: [insert real metric]).',
+        markdown:
+          '- **Request Deduplication & Race Guards**: Built `dedupingInterval` coalescing and timestamp guards in `useSWRHandler` to prevent duplicate fetches and stale overwrites (`[insert real metric]`).',
+      },
+      {
+        title: 'Composable Middleware Pipeline for Data Fetching',
+        situation: 'Cross-cutting concerns like auth refresh and telemetry were scattered across request call sites.',
+        task: 'Design a low-friction extension layer preserving strict TypeScript inference.',
+        action: 'Adopted the `withMiddleware` wrapper chain to decouple cross-cutting logic with clear error-propagation contracts.',
+        result: 'Enabled zero-invasive feature onboarding across data-fetching hooks (`[insert real metric]`).',
+        markdown:
+          '- **Composable Request Middleware**: Designed a `withMiddleware` chain preserving strict TypeScript inference to decouple auth and telemetry from core hooks.',
+      },
+    ],
+  },
+  reportMarkdown: [
+    '# CodeGrill 示例诊断报告 — vercel/swr',
+    '',
+    '- **Commit**: `8148ef0`',
+    '- **综合评分**: **81 / 100**',
+    '',
+    '## 五维能力评估',
+    '',
+    '| 维度 | 分数 | 等级 |',
+    '|---|---:|:---:|',
+    '| 代码理解深度 | 88 | A |',
+    '| 边界与容错 | 72 | B |',
+    '| 并发与性能 | 80 | A |',
+    '| 架构权衡表达 | 84 | A |',
+    '| JD 匹配度 | 82 | A |',
+    '',
+    '## 简历 STAR 改写',
+    '',
+    '- **前端请求去重与竞态治理**：基于 `useSWRHandler` 设计 `dedupingInterval` 窗口合并与时间戳守卫，解决多组件重复请求与乱序回写问题（重复请求减少 `[填入实际指标]`）。',
+    '- **数据请求中间件架构**：采用 `withMiddleware` 责任链模式抽离鉴权、上报等横切逻辑，保持完整 TS 类型推导并实现核心请求层零侵入扩展。',
+  ].join('\n'),
+  turns: [
+    {
+      turnIndex: 1,
+      question:
+        '在 `src/index/use-swr.ts` 的 `useSWRHandler` 中，多个组件同时请求同一 key 时如何避免重复发起网络请求，并防止先发后至的旧响应覆盖新状态？',
+      intent: '考察并发请求去重与竞态保护机制',
+      evidence: {
+        filePath: 'src/index/use-swr.ts',
+        symbolName: 'useSWRHandler',
+        startLine: 182,
+        endLine: 268,
+      },
+      isFollowUp: false,
+      userAnswer:
+        '通过全局 FETCH 表按 serializedKey 复用进行中的 Promise，配合 dedupingInterval 时间窗口控制重复请求；每次发起请求记录时间戳，响应回来时比对是否为最新时间戳，旧响应直接丢弃。',
+      evaluation: {
+        depthScore: 4,
+        coveredPoints: ['全局 in-flight Promise 复用', 'dedupingInterval 去重', '时间戳防乱序覆盖'],
+        gapSummary: '可进一步补充组件卸载后的订阅清理细节。',
+        action: 'next_topic',
+        referenceAnswerHint: '补充 key 序列化冲突防护与 React 18 并发渲染下的一致性保证。',
+        rubric: {
+          accuracy: 23,
+          edgeCases: 19,
+          depthAndTradeoff: 21,
+          clarity: 22,
+          totalScore: 85,
+          missingPoints: ['卸载后的取消与回写守卫'],
+          scoreRationale: '准确还原了核心去重与竞态机制，边界细节稍有留白（85/100）。',
+        },
+      },
+    },
+    {
+      turnIndex: 2,
+      question:
+        '如果接口连续返回 401/404 或网络闪断，`useSWRHandler` 的重试策略如果不加限制会产生什么后果？你会怎么区分可重试与不可重试错误？',
+      intent: '考察异常分类与失败退避意识',
+      evidence: {
+        filePath: 'src/index/use-swr.ts',
+        symbolName: 'useSWRHandler',
+        startLine: 182,
+        endLine: 268,
+      },
+      isFollowUp: true,
+      userAnswer: '默认会做错误重试，404 一般不需要重试，避免给后端带来无意义压力。',
+      evaluation: {
+        depthScore: 3,
+        coveredPoints: ['识别出 404 不应无限重试'],
+        gapSummary: '缺少最大重试次数、指数退避公式与 401 鉴权刷新兜底方案。',
+        action: 'next_topic',
+        referenceAnswerHint: '按“状态码白名单 → 指数退避 + 抖动 → 重试上限 → 降级提示”回答。',
+        rubric: {
+          accuracy: 17,
+          edgeCases: 14,
+          depthAndTradeoff: 15,
+          clarity: 18,
+          totalScore: 64,
+          missingPoints: ['指数退避与抖动公式', 'AbortController 取消语义'],
+          scoreRationale: '方向正确但细节偏概括，异常退避维度失分明显（64/100）。',
+        },
+      },
+    },
+    {
+      turnIndex: 3,
+      question:
+        '在长会话后台管理系统中，如果列表页有大量动态筛选参数导致 cache key 无限增长，`createCacheHelper` 如何控制内存占用？',
+      intent: '考察缓存容量管理与数据结构取舍',
+      evidence: {
+        filePath: 'src/_internal/utils/cache.ts',
+        symbolName: 'createCacheHelper',
+        startLine: 15,
+        endLine: 62,
+      },
+      isFollowUp: false,
+      userAnswer:
+        '默认 Map 不会自动淘汰过期 key，可以在自定义 provider 里包装 LRU 缓存或按路由切换批量清理，同时监控驻留 key 数量。',
+      evaluation: {
+        depthScore: 4,
+        coveredPoints: ['识别默认 Map 无容量上限', '自定义 LRU provider 方案', 'key 数量监控'],
+        gapSummary: '缺少 LRU 与 TTL 的具体容量估算依据。',
+        action: 'next_topic',
+        referenceAnswerHint: '补充单条缓存平均大小估算与淘汰时的在途请求边界。',
+        rubric: {
+          accuracy: 21,
+          edgeCases: 18,
+          depthAndTradeoff: 20,
+          clarity: 21,
+          totalScore: 80,
+          missingPoints: ['量化容量阈值估算'],
+          scoreRationale: '工程方案实用且贴合 SWR provider 扩展机制（80/100）。',
+        },
+      },
+    },
+  ],
+};

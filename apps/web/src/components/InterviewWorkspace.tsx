@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   SubmitAnswerRequestSchema,
   type InterviewSessionState,
@@ -14,12 +14,46 @@ import {
   Flag,
   Flame,
   Loader2,
+  Mic,
+  MicOff,
   RotateCcw,
   Send,
   Terminal,
 } from 'lucide-react';
 import { CodeEvidencePanel } from './CodeEvidencePanel';
 import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../lib/labels';
+
+interface BrowserSpeechRecognitionResultItem {
+  transcript: string;
+}
+
+interface BrowserSpeechRecognitionResult {
+  isFinal: boolean;
+  0: BrowserSpeechRecognitionResultItem;
+}
+
+interface BrowserSpeechRecognitionEvent {
+  resultIndex: number;
+  results: ArrayLike<BrowserSpeechRecognitionResult>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+interface WindowWithSpeech extends Window {
+  SpeechRecognition?: SpeechRecognitionCtor;
+  webkitSpeechRecognition?: SpeechRecognitionCtor;
+}
 
 interface InterviewWorkspaceProps {
   apiBaseUrl: string;
@@ -44,10 +78,65 @@ export function InterviewWorkspace({
   const [expandedFeedback, setExpandedFeedback] = useState<Record<number, boolean>>({});
   const [errorMessage, setErrorMessage] = useState('');
   const [isFinishing, setIsFinishing] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number>(session.currentTurn);
   const [mobileTab, setMobileTab] = useState<'chat' | 'code'>('chat');
 
   const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
+
+  useEffect(() => {
+    const win = window as WindowWithSpeech;
+    setSpeechSupported(Boolean(win.SpeechRecognition || win.webkitSpeechRecognition));
+    return () => {
+      recognitionRef.current?.stop();
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  const toggleVoiceInput = () => {
+    if (isRecording) {
+      recognitionRef.current?.stop();
+      setIsRecording(false);
+      return;
+    }
+    const win = window as WindowWithSpeech;
+    const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!Ctor) return;
+
+    try {
+      const recognition = new Ctor();
+      recognition.lang = 'zh-CN';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.onresult = (event) => {
+        let finalChunk = '';
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          const item = event.results[i];
+          if (item && item.isFinal && item[0]?.transcript) {
+            finalChunk += item[0].transcript;
+          }
+        }
+        if (finalChunk) {
+          setAnswer((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${finalChunk}`.slice(0, 4_000));
+        }
+      };
+      recognition.onend = () => {
+        setIsRecording(false);
+        recognitionRef.current = null;
+      };
+      recognition.onerror = () => {
+        setIsRecording(false);
+        recognitionRef.current = null;
+      };
+      recognitionRef.current = recognition;
+      setIsRecording(true);
+      recognition.start();
+    } catch {
+      setIsRecording(false);
+    }
+  };
 
   const draftKey = `codegrill_draft_${session.id}_${session.currentTurn}`;
 
@@ -104,6 +193,11 @@ export function InterviewWorkspace({
     if (!parsed.success) {
       setErrorMessage(parsed.error.issues[0]?.message ?? '回答内容不合法。');
       return;
+    }
+
+    if (isRecording) {
+      recognitionRef.current?.stop();
+      setIsRecording(false);
     }
 
     setErrorMessage('');
@@ -189,6 +283,11 @@ export function InterviewWorkspace({
 
   const handleFinishEarly = async () => {
     if (isStreaming || isFinishing || answeredCount < 1) return;
+    if (isRecording) {
+      recognitionRef.current?.stop();
+      setIsRecording(false);
+    }
+
     setErrorMessage('');
     setIsFinishing(true);
     setStageMessage('正在提前汇总已完成轮次并生成诊断报告…');
@@ -493,8 +592,35 @@ export function InterviewWorkspace({
               }
               className="mb-1.5 w-full resize-none rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
-            <div className="mb-3 flex items-center justify-between font-mono text-[11px] text-slate-500">
-              <span>Ctrl+Enter / Cmd+Enter 提交 · 草稿自动本地保存</span>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span>Ctrl+Enter / Cmd+Enter 提交 · 草稿自动本地保存</span>
+                {speechSupported && (
+                  <button
+                    type="button"
+                    disabled={isStreaming}
+                    onClick={toggleVoiceInput}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-sans text-[11px] transition active:scale-[0.98] disabled:opacity-50 ${
+                      isRecording
+                        ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                        : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {isRecording ? (
+                      <>
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                        <MicOff className="h-3 w-3" />
+                        停止录音
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="h-3 w-3" />
+                        语音口述
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
               <span className={`tabular-nums-text ${answer.length > 3800 ? 'text-amber-300' : ''}`}>
                 {answer.length} / 4000
               </span>
@@ -546,7 +672,13 @@ export function InterviewWorkspace({
           }`}
         >
           {inspectedTurn && (
-            <CodeEvidencePanel turn={inspectedTurn} indexedFile={inspectedFile} />
+            <CodeEvidencePanel
+              turn={inspectedTurn}
+              indexedFile={inspectedFile}
+              importHub={session.repoAnalysis.importHubs?.find(
+                (h) => h.path === inspectedTurn.evidence.filePath,
+              )}
+            />
           )}
         </aside>
       </div>

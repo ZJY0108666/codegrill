@@ -1,7 +1,13 @@
 'use client';
 
 import { useState } from 'react';
-import type { DiagnosticReport, SharedTurnSummary } from '@codegrill/shared';
+import type {
+  DiagnosticReport,
+  InterviewSessionState,
+  RetryTurnPracticeResponse,
+  SharedTurnSummary,
+  TurnPracticeAttempt,
+} from '@codegrill/shared';
 import {
   Check,
   ChevronDown,
@@ -10,12 +16,15 @@ import {
   Download,
   Flame,
   Gauge,
+  Loader2,
   MessageSquareText,
   Printer,
   RotateCcw,
+  Send,
   Share2,
   ShieldAlert,
   Sparkles,
+  TrendingUp,
 } from 'lucide-react';
 import { SEVERITY_LABELS } from '../lib/labels';
 import { SpotlightShell } from './SpotlightShell';
@@ -31,12 +40,15 @@ export interface ReportViewData {
   turns: Array<
     SharedTurnSummary & {
       userAnswer?: string;
+      practiceAttempts?: TurnPracticeAttempt[];
     }
   >;
 }
 
 interface DiagnosticReportViewProps {
   session: ReportViewData;
+  apiBaseUrl?: string;
+  onSessionUpdate?: (next: InterviewSessionState) => void;
   onReset?: () => void;
   readOnly?: boolean;
 }
@@ -184,6 +196,8 @@ function FiveDimRadarChart({
 
 export function DiagnosticReportView({
   session,
+  apiBaseUrl,
+  onSessionUpdate,
   onReset,
   readOnly = false,
 }: DiagnosticReportViewProps) {
@@ -206,6 +220,50 @@ export function DiagnosticReportView({
   const [starLang, setStarLang] = useState<'zh' | 'en'>('zh');
   const [openTurns, setOpenTurns] = useState<Record<number, boolean>>({});
   const [activeDim, setActiveDim] = useState<DimKey>(lowestDim);
+  const [retryOpenTurn, setRetryOpenTurn] = useState<number | null>(null);
+  const [retryDrafts, setRetryDrafts] = useState<Record<number, string>>({});
+  const [retryLoadingTurn, setRetryLoadingTurn] = useState<number | null>(null);
+  const [retryError, setRetryError] = useState<Record<number, string>>({});
+
+  const submitRetryPractice = async (turnIndex: number) => {
+    if (!apiBaseUrl || retryLoadingTurn !== null) return;
+    const draft = (retryDrafts[turnIndex] ?? '').trim();
+    if (draft.length < 5) {
+      setRetryError((prev) => ({ ...prev, [turnIndex]: '强化回答至少需要 5 个字符。' }));
+      return;
+    }
+
+    setRetryError((prev) => ({ ...prev, [turnIndex]: '' }));
+    setRetryLoadingTurn(turnIndex);
+    try {
+      const res = await fetch(
+        `${apiBaseUrl}/api/interviews/${encodeURIComponent(session.id)}/turns/${turnIndex}/retry`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ answer: draft }),
+        },
+      );
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { message?: string } | null;
+        setRetryError((prev) => ({
+          ...prev,
+          [turnIndex]: err?.message || `重评失败（HTTP ${res.status}）。`,
+        }));
+        return;
+      }
+      const data = (await res.json()) as RetryTurnPracticeResponse;
+      setRetryDrafts((prev) => ({ ...prev, [turnIndex]: '' }));
+      onSessionUpdate?.(data.session);
+    } catch {
+      setRetryError((prev) => ({
+        ...prev,
+        [turnIndex]: '网络异常，重答提交失败，请稍后重试。',
+      }));
+    } finally {
+      setRetryLoadingTurn(null);
+    }
+  };
 
   if (!report) return null;
 
@@ -609,7 +667,7 @@ export function DiagnosticReportView({
                   </button>
 
                   {isOpen && (
-                    <div className="mt-3 space-y-2 border-t border-slate-800 pt-3 text-xs leading-relaxed text-slate-300">
+                    <div className="mt-3 space-y-2.5 border-t border-white/[0.06] pt-3 text-xs leading-relaxed text-slate-300">
                       <p>
                         <span className="font-mono text-slate-500">追问：</span>
                         {turn.question}
@@ -632,6 +690,122 @@ export function DiagnosticReportView({
                           </p>
                         </>
                       )}
+
+                      {!readOnly && apiBaseUrl && (
+                        <div className="pt-1 print:hidden">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRetryOpenTurn((prev) =>
+                                prev === turn.turnIndex ? null : turn.turnIndex,
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/20 active:scale-[0.98]"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            {retryOpenTurn === turn.turnIndex ? '收起重答特训' : '重答特训'}
+                          </button>
+
+                          {retryOpenTurn === turn.turnIndex && (
+                            <div className="mt-2.5 space-y-2 rounded-xl border border-white/[0.08] bg-[#090b0f]/90 p-3">
+                              <textarea
+                                rows={3}
+                                value={retryDrafts[turn.turnIndex] ?? ''}
+                                onChange={(e) =>
+                                  setRetryDrafts((prev) => ({
+                                    ...prev,
+                                    [turn.turnIndex]: e.target.value,
+                                  }))
+                                }
+                                placeholder="针对上一轮漏点重新组织回答：补充边界兜底、并发保护、方案权衡与量化指标…"
+                                className="w-full resize-none rounded-lg border border-white/[0.08] bg-[#0d1017] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                              />
+                              {retryError[turn.turnIndex] && (
+                                <p className="text-[11px] text-rose-300">
+                                  {retryError[turn.turnIndex]}
+                                </p>
+                              )}
+                              <button
+                                type="button"
+                                disabled={retryLoadingTurn === turn.turnIndex}
+                                onClick={() => void submitRetryPractice(turn.turnIndex)}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3.5 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-60"
+                              >
+                                {retryLoadingTurn === turn.turnIndex ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Send className="h-3 w-3" />
+                                )}
+                                提交特训重评
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {turn.practiceAttempts && turn.practiceAttempts.length > 0 && (() => {
+                        const latest = turn.practiceAttempts[turn.practiceAttempts.length - 1]!;
+                        const prevTotal = turn.evaluation?.rubric?.totalScore;
+                        const nextTotal = latest.evaluation.rubric?.totalScore;
+                        const delta =
+                          prevTotal !== undefined && nextTotal !== undefined
+                            ? nextTotal - prevTotal
+                            : undefined;
+                        return (
+                          <div className="mt-2 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                              <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                                <TrendingUp className="h-3.5 w-3.5" />
+                                最新特训记录（共 {turn.practiceAttempts.length} 次）
+                              </span>
+                              <span className="tabular-nums-text inline-flex items-center gap-1.5">
+                                {prevTotal !== undefined && nextTotal !== undefined && (
+                                  <span className="text-slate-300">
+                                    原得分 {prevTotal} → 特训得分 {nextTotal}
+                                  </span>
+                                )}
+                                {delta !== undefined && (
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      delta >= 0
+                                        ? 'bg-emerald-500/20 text-emerald-200'
+                                        : 'bg-rose-500/20 text-rose-200'
+                                    }`}
+                                  >
+                                    {delta >= 0 ? `+${delta} 分` : `${delta} 分`}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            <p className="mb-2 text-[11px] text-slate-300">{latest.answer}</p>
+                            {latest.evaluation.rubric && (
+                              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
+                                {[
+                                  { label: '代码准确度', score: latest.evaluation.rubric.accuracy },
+                                  { label: '边界容错', score: latest.evaluation.rubric.edgeCases },
+                                  { label: '原理取舍', score: latest.evaluation.rubric.depthAndTradeoff },
+                                  { label: '表达量化', score: latest.evaluation.rubric.clarity },
+                                ].map((m) => (
+                                  <div key={m.label}>
+                                    <div className="mb-0.5 flex justify-between font-mono text-[10px]">
+                                      <span className="text-slate-400">{m.label}</span>
+                                      <span className="tabular-nums-text text-slate-200">
+                                        {m.score}/25
+                                      </span>
+                                    </div>
+                                    <div className="h-1 overflow-hidden rounded-full bg-white/[0.08]">
+                                      <div
+                                        className="h-full rounded-full bg-emerald-400"
+                                        style={{ width: `${Math.max(4, Math.min(100, m.score * 4))}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

@@ -299,7 +299,7 @@ export default function HomePage() {
       <section className="mb-10 max-w-3xl">
         <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
           <Sparkles className="h-3 w-3" />
-          v1.0 · TS / JS / Python / Go / Java / Rust · 最高 200 MB / 10,000 文件
+          v2.0 · TS / JS / Python / Go / Java / Rust · 最高 200 MB / 10,000 文件 · 语音作答 &amp; 弱项重练
         </div>
         <h1 className="text-3xl font-semibold leading-[1.15] tracking-tight text-white sm:text-5xl">
           盯住你的真实代码，进行一场硬核模拟面试

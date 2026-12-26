@@ -1,12 +1,13 @@
 'use client';
 
 import { useState } from 'react';
-import type { IndexedFile, InterviewTurnRecord } from '@codegrill/shared';
-import { Code2, ExternalLink, Maximize2, Minimize2, ShieldCheck } from 'lucide-react';
+import type { ImportHub, IndexedFile, InterviewTurnRecord } from '@codegrill/shared';
+import { Code2, ExternalLink, Maximize2, Minimize2, Network, ShieldCheck } from 'lucide-react';
 
 interface CodeEvidencePanelProps {
   turn: InterviewTurnRecord;
   indexedFile?: IndexedFile;
+  importHub?: ImportHub;
 }
 
 const KEYWORD_SET = new Set([
@@ -103,7 +104,7 @@ function renderHighlightedLine(line: string): React.ReactNode {
   });
 }
 
-export function CodeEvidencePanel({ turn, indexedFile }: CodeEvidencePanelProps) {
+export function CodeEvidencePanel({ turn, indexedFile, importHub }: CodeEvidencePanelProps) {
   const [expanded, setExpanded] = useState(false);
 
   const slice = turn.codeSlice;
@@ -153,6 +154,12 @@ export function CodeEvidencePanel({ turn, indexedFile }: CodeEvidencePanelProps)
           </span>
         </p>
         <p className="font-sans text-[11px] text-slate-400">考察意图：{turn.intent}</p>
+        {importHub && (importHub.inDegree > 0 || importHub.outDegree > 0) && (
+          <p className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-sans text-[10px] text-emerald-300">
+            <Network className="h-3 w-3" />
+            架构枢纽 · 被引用 {importHub.inDegree} 次 · 引用 {importHub.outDegree} 个模块
+          </p>
+        )}
       </div>
 
       <div className="overflow-hidden rounded-xl border border-white/[0.07] bg-[#090b0f]">

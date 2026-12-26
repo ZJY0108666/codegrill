@@ -95,7 +95,12 @@ export default function SessionPage() {
 
       {status === 'ready' && session &&
         (session.status === 'COMPLETED' ? (
-          <DiagnosticReportView session={session} onReset={() => router.push('/')} />
+          <DiagnosticReportView
+            session={session}
+            apiBaseUrl={API_BASE_URL}
+            onSessionUpdate={setSession}
+            onReset={() => router.push('/')}
+          />
         ) : (
           <InterviewWorkspace
             apiBaseUrl={API_BASE_URL}

@@ -18,6 +18,7 @@ import {
   type ApiErrorPayload,
   type InterviewSessionState,
   type InterviewSessionSummary,
+  type RetryTurnPracticeResponse,
   type SseInterviewEvent,
   type SseJobEvent,
 } from '@codegrill/shared';
@@ -174,6 +175,20 @@ export class InterviewController {
   async finishEarly(@Param('id') id: string): Promise<InterviewSessionState> {
     try {
       return await this.interviewService.finishSessionEarly(id);
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Post(':id/turns/:turnIndex/retry')
+  @HttpCode(200)
+  async retryTurnPractice(
+    @Param('id') id: string,
+    @Param('turnIndex') turnIndex: string,
+    @Body() body: unknown,
+  ): Promise<RetryTurnPracticeResponse> {
+    try {
+      return await this.interviewService.retryTurnPractice(id, Number(turnIndex), body);
     } catch (error) {
       throw toHttpException(error);
     }

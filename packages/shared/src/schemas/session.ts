@@ -24,6 +24,13 @@ export const SubmitAnswerRequestSchema = z.object({
 });
 export type SubmitAnswerRequest = z.infer<typeof SubmitAnswerRequestSchema>;
 
+export const TurnPracticeAttemptSchema = z.object({
+  answer: z.string().trim().min(5).max(4_000),
+  evaluation: TurnEvaluationSchema,
+  attemptedAt: z.string(),
+});
+export type TurnPracticeAttempt = z.infer<typeof TurnPracticeAttemptSchema>;
+
 export const InterviewTurnRecordSchema = z.object({
   turnIndex: z.number().int().min(1),
   question: z.string().trim().min(1),
@@ -35,9 +42,19 @@ export const InterviewTurnRecordSchema = z.object({
   userAnswer: z.string().optional(),
   turnFeedback: z.string().optional(),
   evaluation: TurnEvaluationSchema.optional(),
+  practiceAttempts: z.array(TurnPracticeAttemptSchema).optional(),
   answeredAt: z.string().optional(),
 });
 export type InterviewTurnRecord = z.infer<typeof InterviewTurnRecordSchema>;
+
+export interface RetryTurnPracticeResponse {
+  turnIndex: number;
+  previousEvaluation?: TurnEvaluation;
+  attempt: TurnPracticeAttempt;
+  deltaTotalScore?: number;
+  deltaDepthScore?: number;
+  session: InterviewSessionState;
+}
 
 export const InterviewSessionStateSchema = z.object({
   id: z.string().trim().min(1),

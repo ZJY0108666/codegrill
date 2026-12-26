@@ -13,9 +13,11 @@ import {
   type InterviewQuestion,
   type InterviewSessionState,
   type InterviewTurnRecord,
+  type RetryTurnPracticeResponse,
   type SharedReportPayload,
   type SseInterviewEvent,
   type TurnEvaluation,
+  type TurnPracticeAttempt,
 } from '@codegrill/shared';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
 import { TelemetryService } from '../observability/telemetry.service';
@@ -240,6 +242,83 @@ export class InterviewService {
       this.telemetry?.recordSessionCompleted();
 
       return this.sessionStore.update(session);
+    } finally {
+      this.activeSessionLocks.delete(id);
+    }
+  }
+
+  async retryTurnPractice(
+    id: string,
+    turnIndex: number,
+    rawBody: unknown,
+  ): Promise<RetryTurnPracticeResponse> {
+    if (!Number.isInteger(turnIndex) || turnIndex < 1) {
+      throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, '轮次编号不合法。', 400);
+    }
+
+    const parsed = SubmitAnswerRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const message = parsed.error.issues[0]?.message ?? '回答内容不合法。';
+      throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, message, 400);
+    }
+
+    if (this.activeSessionLocks.has(id)) {
+      throw new RepoAnalyzerError(
+        ErrorCode.SESSION_BUSY,
+        '当前会话正在处理中，请稍候片刻再重试。',
+        409,
+      );
+    }
+
+    this.activeSessionLocks.add(id);
+    try {
+      const session = await this.getSession(id);
+      const targetTurn = session.turns.find((t) => t.turnIndex === turnIndex);
+      if (!targetTurn) {
+        throw new RepoAnalyzerError(
+          ErrorCode.NOT_FOUND,
+          `未找到第 ${turnIndex} 轮提问记录。`,
+          404,
+        );
+      }
+
+      const previousEvaluation = targetTurn.evaluation;
+      const { evaluation, tokensUsed } = await this.evaluateTurnAnswer(
+        session,
+        targetTurn,
+        parsed.data.answer,
+        0,
+      );
+
+      const attempt: TurnPracticeAttempt = {
+        answer: parsed.data.answer,
+        evaluation,
+        attemptedAt: new Date().toISOString(),
+      };
+
+      const existing = targetTurn.practiceAttempts ?? [];
+      targetTurn.practiceAttempts = [...existing, attempt].slice(-5);
+      session.tokenUsed += tokensUsed;
+      session.updatedAt = new Date().toISOString();
+      this.telemetry?.addTokens(tokensUsed);
+
+      const saved = await this.sessionStore.update(session);
+      const deltaTotalScore =
+        previousEvaluation?.rubric && evaluation.rubric
+          ? evaluation.rubric.totalScore - previousEvaluation.rubric.totalScore
+          : undefined;
+      const deltaDepthScore = previousEvaluation
+        ? evaluation.depthScore - previousEvaluation.depthScore
+        : undefined;
+
+      return {
+        turnIndex,
+        ...(previousEvaluation ? { previousEvaluation } : {}),
+        attempt,
+        ...(deltaTotalScore !== undefined ? { deltaTotalScore } : {}),
+        ...(deltaDepthScore !== undefined ? { deltaDepthScore } : {}),
+        session: saved,
+      };
     } finally {
       this.activeSessionLocks.delete(id);
     }

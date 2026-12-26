@@ -128,6 +128,12 @@ Lightweight container readiness probe returning `{ "ready": true, "service": "co
 - Ends an active interview early and generates the verified diagnostic report (`dimensionDetails` with `S/A/B/C/D` grades, evidence turns, rationales, and improvement tips).
 - Requires at least 1 answered turn (`409` otherwise) and shares the per-session concurrency lock (`409 SESSION_BUSY`).
 
+#### `POST /api/interviews/:id/turns/:turnIndex/retry`
+- **Status**: `200 OK`
+- **Body** (`SubmitAnswerRequestSchema`): `{ "answer": "<5..4000 chars>" }`.
+- Re-evaluates a specific turn with the new practice answer, appends to `turn.practiceAttempts` (keeps latest 5), and returns `{ turnIndex, previousEvaluation?, attempt, deltaTotalScore?, deltaDepthScore?, session }`.
+- Shares the per-session concurrency lock (`409 SESSION_BUSY`).
+
 #### `POST /api/interviews/:id/answer-stream` (SSE)
 - **Status**: `200 OK`
 - **Body**: Same as `POST /api/interviews/:id/answer`.

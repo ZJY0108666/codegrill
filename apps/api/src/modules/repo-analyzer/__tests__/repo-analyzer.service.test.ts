@@ -133,4 +133,35 @@ describe('RepoAnalyzerService', () => {
       httpStatus: 422,
     });
   });
+
+  it('filters recursive tree entries to the requested Monorepo subpath while preserving root README and manifest', async () => {
+    const github = createMockGitHubClient();
+    vi.mocked(github.getRecursiveTree).mockResolvedValueOnce([
+      { path: 'README.md', type: 'blob', size: 800, sha: 'r1' },
+      { path: 'package.json', type: 'blob', size: 400, sha: 'p1' },
+      { path: 'packages/core/cache.ts', type: 'blob', size: 1500, sha: 'c1' },
+      { path: 'packages/other/ignore.ts', type: 'blob', size: 1500, sha: 'o1' },
+    ]);
+    vi.mocked(github.getFileContent).mockImplementation(
+      async (_owner: string, _repo: string, filePath: string) => {
+        if (filePath === 'README.md') return '# Monorepo';
+        if (filePath === 'package.json') return JSON.stringify({ name: 'mono' });
+        if (filePath === 'packages/core/cache.ts') {
+          return 'export function readCoreCache(k: string) { return k; }\n';
+        }
+        return '';
+      },
+    );
+
+    const service = new RepoAnalyzerService(github, new RepoCacheService());
+    const result = await service.analyze({
+      repoUrl: 'https://github.com/vercel/swr/tree/canary/packages/core',
+      jdText: '负责前端缓存核心库设计与性能优化，深入理解 TypeScript。',
+      targetRole: 'frontend',
+    });
+
+    expect(result.defaultBranch).toBe('canary');
+    expect(result.subpath).toBe('packages/core');
+    expect(result.indexedFiles.map((f) => f.path)).toEqual(['packages/core/cache.ts']);
+  });
 });

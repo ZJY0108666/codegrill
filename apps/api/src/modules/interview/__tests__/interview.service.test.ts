@@ -323,4 +323,41 @@ describe('InterviewService', () => {
     expect(finished.report?.dimensionDetails?.codeDepth.grade).toMatch(/^[SABCD]$/);
     expect(finished.reportMarkdown).toContain('评分依据');
   });
+
+  it('evaluates weak-turn practice retries, computes rubric deltas, and caps stored attempts at 5', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    await service.submitAnswer(session.id, { answer: '大概就是存起来' });
+
+    const retry = await service.retryTurnPractice(session.id, 1, {
+      answer:
+        '我们在 getCache 中通过请求 key 做并发去重，设置超时和重试降级阈值，并监控缓存命中率与 P95 延迟。',
+    });
+
+    expect(retry.turnIndex).toBe(1);
+    expect(retry.deltaTotalScore).toBeGreaterThan(0);
+    expect(retry.deltaDepthScore).toBeGreaterThan(0);
+    expect(retry.session.turns[0]?.practiceAttempts).toHaveLength(1);
+
+    await expect(
+      service.retryTurnPractice(session.id, 99, { answer: '不存在的轮次编号' }),
+    ).rejects.toMatchObject({ httpStatus: 404 });
+
+    for (let i = 0; i < 6; i += 1) {
+      await service.retryTurnPractice(session.id, 1, {
+        answer: `第 ${i + 1} 次强化练习：补充并发锁、超时重试与降级指标说明。`,
+      });
+    }
+    const latest = await service.getSession(session.id);
+    expect(latest.turns[0]?.practiceAttempts).toHaveLength(5);
+  });
 });

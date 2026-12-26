@@ -166,6 +166,24 @@ export class LlmClientService {
     consecutiveSameFile: number,
   ): TurnEvaluation {
     const trimmed = answer.trim();
+    if (trimmed.startsWith('[跳过本题]')) {
+      return {
+        depthScore: 1,
+        coveredPoints: ['已跳过本题'],
+        gapSummary: `本轮主动跳过了 \`${turn.evidence.symbolName}\`，建议先阅读参考思路再点击「重答特训」。`,
+        action: 'next_topic',
+        referenceAnswerHint: `可按“场景约束 → \`${turn.evidence.symbolName}\` 具体实现 → 边界/并发兜底（如超时、去重、回退）→ 可观测指标”四段式作答。`,
+        rubric: {
+          accuracy: 0,
+          edgeCases: 0,
+          depthAndTradeoff: 0,
+          clarity: 5,
+          totalScore: 5,
+          missingPoints: ['本题已跳过，建议先阅读参考思路后重答特训'],
+          scoreRationale: '本轮已主动跳过，系统已提供参考高分思路并切换下一题。',
+        },
+      };
+    }
     const lower = trimmed.toLowerCase();
     const matchedKeywords = TECH_SIGNAL_WORDS.filter((kw) => lower.includes(kw));
 

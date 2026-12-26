@@ -360,4 +360,26 @@ describe('InterviewService', () => {
     const latest = await service.getSession(session.id);
     expect(latest.turns[0]?.practiceAttempts).toHaveLength(5);
   });
+
+  it('evaluates skipped turns cleanly with depthScore 1 and switches to next_topic without follow-up', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    const next = await service.submitAnswer(session.id, {
+      answer: '[跳过本题] 当前对 getCache 暂不熟悉，请给出参考思路并进入下一题。',
+    });
+
+    expect(next.turns[0]?.evaluation?.depthScore).toBe(1);
+    expect(next.turns[0]?.evaluation?.action).toBe('next_topic');
+    expect(next.turns[0]?.evaluation?.rubric?.totalScore).toBe(5);
+    expect(next.turns[1]?.isFollowUp).toBe(false);
+  });
 });

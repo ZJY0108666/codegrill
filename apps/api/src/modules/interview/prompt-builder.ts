@@ -48,7 +48,7 @@ export function buildEvaluationMessages(
     `你是一位资深${session.targetRole}面试评估官。请客观评估候选人对当前代码追问的回答深度，并决定下一步是继续深挖同一段代码还是切换下一个核心文件。`,
     SYSTEM_SECURITY_CLAUSE,
     '输出 JSON Schema：{"depthScore": 1-5整数, "coveredPoints": string[](0-5条), "gapSummary": string, "action": "follow_up"|"next_topic", "referenceAnswerHint": string, "rubric": {"accuracy": 0-25整数, "edgeCases": 0-25整数, "depthAndTradeoff": 0-25整数, "clarity": 0-25整数, "totalScore": 0-100整数, "missingPoints": string[](0-5条), "scoreRationale": string}}',
-    '判定规则：rubric 四项分别评估“代码实现准确度 / 边界与容错 / 原理深度与取舍 / 表达结构与量化”，totalScore 等于四项之和。若回答泛泛而谈、回避边界或 depthScore <= 3，优先输出 action="follow_up"；否则输出 "next_topic"。',
+    '判定规则：若候选人回答以 [跳过本题] 开头，必须输出 depthScore=1、action="next_topic"（不要追问）、rubric.totalScore <= 15，并给出清晰的 referenceAnswerHint 指引候选人如何回答该代码段。否则 rubric 四项分别评估“代码实现准确度 / 边界与容错 / 原理深度与取舍 / 表达结构与量化”，totalScore 等于四项之和；若回答泛泛而谈、回避边界或 depthScore <= 3，优先输出 action="follow_up"；否则输出 "next_topic"。',
   ].join('\n\n');
 
   const user = [

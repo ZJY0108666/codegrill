@@ -301,7 +301,7 @@ export default function HomePage() {
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
             <Sparkles className="h-3 w-3" />
-            v2.1 · 6 大主流语言 · 纯静态只读
+            v2.5 · 6 大主流语言 · 交互式代码面试工作室
           </div>
           <Link
             href="/demo"

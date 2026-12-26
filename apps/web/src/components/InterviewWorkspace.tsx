@@ -17,11 +17,18 @@ import {
   Loader2,
   Mic,
   MicOff,
+  PencilLine,
   RotateCcw,
   Send,
+  SkipForward,
   Terminal,
 } from 'lucide-react';
 import { CodeEvidencePanel } from './CodeEvidencePanel';
+import {
+  analyzeAnswerSignals,
+  appendCodePatch,
+  composeStructuredAnswer,
+} from '../lib/answer-signals';
 import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../lib/labels';
 
 interface BrowserSpeechRecognitionResultItem {
@@ -80,6 +87,10 @@ export function InterviewWorkspace({
   const [errorMessage, setErrorMessage] = useState('');
   const [isFinishing, setIsFinishing] = useState(false);
   const [showHint, setShowHint] = useState(false);
+  const [answerMode, setAnswerMode] = useState<'free' | 'structured'>('free');
+  const [structuredFields, setStructuredFields] = useState({ core: '', edge: '', tradeoff: '' });
+  const [showPatchEditor, setShowPatchEditor] = useState(false);
+  const [codePatch, setCodePatch] = useState('');
   const [speechSupported, setSpeechSupported] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
@@ -90,6 +101,9 @@ export function InterviewWorkspace({
 
   useEffect(() => {
     setShowHint(false);
+    setStructuredFields({ core: '', edge: '', tradeoff: '' });
+    setShowPatchEditor(false);
+    setCodePatch('');
   }, [session.currentTurn]);
 
   useEffect(() => {
@@ -191,11 +205,45 @@ export function InterviewWorkspace({
     setExpandedFeedback((prev) => ({ ...prev, [turnIndex]: !prev[turnIndex] }));
   };
 
-  const handleSubmit = async (event?: React.FormEvent) => {
+  const activeTurn = session.turns[session.turns.length - 1];
+  const composedAnswer =
+    answerMode === 'structured'
+      ? composeStructuredAnswer(structuredFields, showPatchEditor ? codePatch : '')
+      : appendCodePatch(answer, showPatchEditor ? codePatch : '');
+
+  const answerSignals = analyzeAnswerSignals(
+    composedAnswer,
+    activeTurn?.evidence.symbolName ?? '',
+  );
+
+  const handleCiteLine = (lineNumber: number) => {
+    const token = `[L${lineNumber}] `;
+    if (answerMode === 'structured') {
+      setStructuredFields((prev) => ({
+        ...prev,
+        core: `${prev.core}${prev.core && !prev.core.endsWith(' ') ? ' ' : ''}${token}`.slice(
+          0,
+          1_500,
+        ),
+      }));
+    } else {
+      setAnswer((prev) =>
+        `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${token}`.slice(0, 4_000),
+      );
+    }
+  };
+
+  const handleOpenPatchEditor = (initialCode: string) => {
+    setShowPatchEditor(true);
+    setCodePatch((prev) => (prev.trim() ? prev : initialCode));
+  };
+
+  const handleSubmit = async (event?: React.FormEvent, overrideAnswer?: string) => {
     event?.preventDefault();
     if (isStreaming) return;
 
-    const parsed = SubmitAnswerRequestSchema.safeParse({ answer });
+    const finalText = overrideAnswer ?? composedAnswer;
+    const parsed = SubmitAnswerRequestSchema.safeParse({ answer: finalText });
     if (!parsed.success) {
       setErrorMessage(parsed.error.issues[0]?.message ?? '回答内容不合法。');
       return;
@@ -259,6 +307,9 @@ export function InterviewWorkspace({
               // Ignore storage restrictions.
             }
             setAnswer('');
+            setStructuredFields({ core: '', edge: '', tradeoff: '' });
+            setCodePatch('');
+            setShowPatchEditor(false);
             setStageMessage('');
             setStreamingText('');
             setStreamingTurnIndex(null);
@@ -271,6 +322,9 @@ export function InterviewWorkspace({
               // Ignore storage restrictions.
             }
             setAnswer('');
+            setStructuredFields({ core: '', edge: '', tradeoff: '' });
+            setCodePatch('');
+            setShowPatchEditor(false);
             setStageMessage('');
             setStreamingText('');
             setStreamingTurnIndex(null);
@@ -287,7 +341,6 @@ export function InterviewWorkspace({
     }
   };
 
-  const activeTurn = session.turns[session.turns.length - 1];
   const finishProgressLabel =
     elapsedSeconds < 12
       ? '正在汇总已答轮次并计算五维评分…'
@@ -619,25 +672,152 @@ export function InterviewWorkspace({
               </div>
             )}
 
-            <textarea
-              rows={3}
-              value={answer}
-              onChange={(e) => setAnswer(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                  void handleSubmit();
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-full border border-white/[0.08] bg-[#090b0f] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setAnswerMode('free')}
+                  className={`rounded-full px-3 py-1 transition ${
+                    answerMode === 'free'
+                      ? 'bg-emerald-500/15 font-medium text-emerald-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  自由作答
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnswerMode('structured')}
+                  className={`rounded-full px-3 py-1 transition ${
+                    answerMode === 'structured'
+                      ? 'bg-emerald-500/15 font-medium text-emerald-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  结构化三段式
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                {[
+                  { label: '代码引用', ok: answerSignals.hasCodeRef },
+                  { label: '边界容错', ok: answerSignals.hasEdgeCase },
+                  { label: '取舍指标', ok: answerSignals.hasTradeoffMetric },
+                ].map((chip) => (
+                  <span
+                    key={chip.label}
+                    className={`rounded-full border px-2 py-0.5 transition ${
+                      chip.ok
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                        : 'border-white/[0.08] bg-white/[0.02] text-slate-500'
+                    }`}
+                  >
+                    {chip.ok ? '✓ ' : ''}
+                    {chip.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {answerMode === 'free' ? (
+              <textarea
+                rows={3}
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    void handleSubmit();
+                  }
+                }}
+                placeholder={
+                  session.currentTurn >= session.maxTurns
+                    ? '输入最后一轮回答，提交后生成报告…'
+                    : '输入你的实现思路、边界兜底或取舍…'
                 }
-              }}
-              placeholder={
-                session.currentTurn >= session.maxTurns
-                  ? '输入最后一轮回答，提交后生成报告…'
-                  : '输入你的实现思路、边界兜底或取舍…'
-              }
-              className="mb-1.5 w-full resize-none rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-            />
+                className="mb-2 w-full resize-none rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              />
+            ) : (
+              <div className="mb-2 space-y-2">
+                <input
+                  type="text"
+                  value={structuredFields.core}
+                  onChange={(e) =>
+                    setStructuredFields((prev) => ({ ...prev, core: e.target.value }))
+                  }
+                  placeholder="① 核心实现：关键函数/状态流转（可点右侧行号引用）"
+                  className="w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={structuredFields.edge}
+                  onChange={(e) =>
+                    setStructuredFields((prev) => ({ ...prev, edge: e.target.value }))
+                  }
+                  placeholder="② 边界与并发：超时、重试、锁、空值兜底"
+                  className="w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={structuredFields.tradeoff}
+                  onChange={(e) =>
+                    setStructuredFields((prev) => ({ ...prev, tradeoff: e.target.value }))
+                  }
+                  placeholder="③ 取舍与量化：备选方案对比、复杂度/命中率/P95"
+                  className="w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+            )}
+
+            {showPatchEditor && (
+              <div className="mb-2.5 rounded-xl border border-emerald-500/25 bg-[#090b0f] p-2.5">
+                <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] text-emerald-300">
+                  <span>改写代码补丁（支持 Tab 缩进，随回答一并评审）</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPatchEditor(false)}
+                    className="text-slate-400 hover:text-slate-200"
+                  >
+                    收起
+                  </button>
+                </div>
+                <textarea
+                  rows={6}
+                  value={codePatch}
+                  onChange={(e) => setCodePatch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Tab') {
+                      e.preventDefault();
+                      const el = e.currentTarget;
+                      const start = el.selectionStart;
+                      const end = el.selectionEnd;
+                      const next = `${codePatch.slice(0, start)}  ${codePatch.slice(end)}`;
+                      setCodePatch(next);
+                      window.requestAnimationFrame(() => {
+                        el.selectionStart = el.selectionEnd = start + 2;
+                      });
+                    }
+                  }}
+                  placeholder="// 在此补全或改写关键代码行…"
+                  className="w-full resize-y rounded-lg border border-white/[0.06] bg-[#0d1017] p-2.5 font-mono text-[11px] leading-5 text-emerald-100 placeholder:text-slate-600 focus:border-emerald-500/50 focus:outline-none"
+                />
+              </div>
+            )}
+
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span>Ctrl+Enter 提交 · 自动存草稿</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Ctrl+Enter 提交</span>
+                <button
+                  type="button"
+                  onClick={() => setShowPatchEditor((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] transition active:scale-[0.98] ${
+                    showPatchEditor
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                      : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <PencilLine className="h-3 w-3" />
+                  代码补丁
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowHint((prev) => !prev)}
@@ -649,6 +829,21 @@ export function InterviewWorkspace({
                 >
                   <Lightbulb className="h-3 w-3" />
                   {showHint ? '收起提示' : '给点提示'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isStreaming || isFinishing || !activeTurn}
+                  onClick={() => {
+                    if (!activeTurn) return;
+                    void handleSubmit(
+                      undefined,
+                      `[跳过本题] 当前对 ${activeTurn.evidence.symbolName} 暂不熟悉，请给出参考思路并进入下一题。`,
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.03] px-2.5 py-0.5 font-sans text-[11px] text-slate-300 transition hover:bg-white/[0.08] active:scale-[0.98] disabled:opacity-50"
+                >
+                  <SkipForward className="h-3 w-3" />
+                  跳过本题
                 </button>
                 {speechSupported && (
                   <button
@@ -676,8 +871,12 @@ export function InterviewWorkspace({
                   </button>
                 )}
               </div>
-              <span className={`tabular-nums-text ${answer.length > 3800 ? 'text-amber-300' : ''}`}>
-                {answer.length} / 4000
+              <span
+                className={`tabular-nums-text ${
+                  composedAnswer.length > 3800 ? 'text-amber-300' : ''
+                }`}
+              >
+                {composedAnswer.length} / 4000
               </span>
             </div>
 
@@ -733,6 +932,8 @@ export function InterviewWorkspace({
               importHub={session.repoAnalysis.importHubs?.find(
                 (h) => h.path === inspectedTurn.evidence.filePath,
               )}
+              onCiteLine={handleCiteLine}
+              onOpenPatchEditor={handleOpenPatchEditor}
             />
           )}
         </aside>

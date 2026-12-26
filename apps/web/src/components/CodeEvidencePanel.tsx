@@ -1,13 +1,26 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ImportHub, IndexedFile, InterviewTurnRecord } from '@codegrill/shared';
-import { Code2, ExternalLink, Maximize2, Minimize2, Network, ShieldCheck } from 'lucide-react';
+import {
+  Check,
+  Code2,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Maximize2,
+  Minimize2,
+  Network,
+  PencilLine,
+  ShieldCheck,
+} from 'lucide-react';
 
 interface CodeEvidencePanelProps {
   turn: InterviewTurnRecord;
   indexedFile?: IndexedFile;
   importHub?: ImportHub;
+  onCiteLine?: (lineNumber: number, content: string) => void;
+  onOpenPatchEditor?: (initialCode: string) => void;
 }
 
 const KEYWORD_SET = new Set([
@@ -66,6 +79,8 @@ const KEYWORD_SET = new Set([
   'unsafe',
 ]);
 
+const CLOZE_SIGNAL_REGEX = /\b(if|return|await|catch|throw|try|match)\b|=>|(?<![=!<>])=(?![=>])/;
+
 function renderHighlightedLine(line: string): React.ReactNode {
   const trimmed = line.trimStart();
   if (trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('*')) {
@@ -104,20 +119,75 @@ function renderHighlightedLine(line: string): React.ReactNode {
   });
 }
 
-export function CodeEvidencePanel({ turn, indexedFile, importHub }: CodeEvidencePanelProps) {
+export function CodeEvidencePanel({
+  turn,
+  indexedFile,
+  importHub,
+  onCiteLine,
+  onOpenPatchEditor,
+}: CodeEvidencePanelProps) {
   const [expanded, setExpanded] = useState(false);
+  const [clozeMode, setClozeMode] = useState(false);
+  const [citedLine, setCitedLine] = useState<number | null>(null);
+
+  useEffect(() => {
+    setClozeMode(false);
+    setCitedLine(null);
+  }, [turn.turnIndex]);
 
   const slice = turn.codeSlice;
   const fullLines = indexedFile?.fullContent ? indexedFile.fullContent.split(/\r?\n/) : null;
   const highlightStart = slice?.highlightStart ?? turn.evidence.startLine;
   const highlightEnd = slice?.highlightEnd ?? turn.evidence.endLine;
 
-  const displayLines =
-    expanded && fullLines
-      ? fullLines.map((content, idx) => ({ lineNumber: idx + 1, content }))
-      : slice
-        ? slice.lines
-        : turn.codeSnippet.split(/\r?\n/).map((content, idx) => ({ lineNumber: idx + 1, content }));
+  const displayLines = useMemo(
+    () =>
+      expanded && fullLines
+        ? fullLines.map((content, idx) => ({ lineNumber: idx + 1, content }))
+        : slice
+          ? slice.lines
+          : turn.codeSnippet
+              .split(/\r?\n/)
+              .map((content, idx) => ({ lineNumber: idx + 1, content })),
+    [expanded, fullLines, slice, turn.codeSnippet],
+  );
+
+  const clozeLineSet = useMemo(() => {
+    const picked = new Set<number>();
+    const candidates = displayLines.filter((row) => {
+      if (row.lineNumber < highlightStart || row.lineNumber > highlightEnd) return false;
+      const t = row.content.trim();
+      if (t.length < 6) return false;
+      if (t.startsWith('//') || t.startsWith('#') || t.startsWith('/*') || t.startsWith('*')) {
+        return false;
+      }
+      if (/^[{}[\]();,]+$/.test(t)) return false;
+      return CLOZE_SIGNAL_REGEX.test(t);
+    });
+    for (const row of candidates.slice(0, 3)) {
+      picked.add(row.lineNumber);
+    }
+    return picked;
+  }, [displayLines, highlightStart, highlightEnd]);
+
+  const handleCite = (lineNumber: number, content: string) => {
+    if (!onCiteLine) return;
+    onCiteLine(lineNumber, content);
+    setCitedLine(lineNumber);
+    window.setTimeout(() => {
+      setCitedLine((prev) => (prev === lineNumber ? null : prev));
+    }, 1500);
+  };
+
+  const handleOpenPatch = () => {
+    if (!onOpenPatchEditor) return;
+    const highlighted = displayLines
+      .filter((row) => row.lineNumber >= highlightStart && row.lineNumber <= highlightEnd)
+      .slice(0, 40)
+      .map((row) => row.content)
+      .join('\n');
+    onOpenPatchEditor(highlighted);
+  };
 
   return (
     <div className="surface-card rounded-2xl p-5">
@@ -163,54 +233,108 @@ export function CodeEvidencePanel({ turn, indexedFile, importHub }: CodeEvidence
       </div>
 
       <div className="overflow-hidden rounded-xl border border-white/[0.07] bg-[#090b0f]">
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-2 font-mono text-[10px] text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2 font-mono text-[10px] text-slate-500">
           <span>
             {expanded
               ? `完整文件 · ${displayLines.length} 行`
               : `高亮 L${highlightStart}-L${highlightEnd}`}
+            {onCiteLine ? ' · 点行号引用' : ''}
           </span>
-          {fullLines && (
-            <button
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              className="inline-flex items-center gap-1 text-slate-300 hover:text-emerald-300"
-            >
-              {expanded ? (
-                <>
-                  <Minimize2 className="h-3 w-3" />
-                  收起切片
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="h-3 w-3" />
-                  展开全文件
-                </>
-              )}
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {clozeLineSet.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setClozeMode((prev) => !prev)}
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition ${
+                  clozeMode
+                    ? 'bg-amber-500/15 text-amber-300'
+                    : 'text-slate-300 hover:text-amber-300'
+                }`}
+              >
+                {clozeMode ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                {clozeMode ? '显示原码' : '挖空自测'}
+              </button>
+            )}
+            {onOpenPatchEditor && (
+              <button
+                type="button"
+                onClick={handleOpenPatch}
+                className="inline-flex items-center gap-1 text-slate-300 transition hover:text-emerald-300"
+              >
+                <PencilLine className="h-3 w-3" />
+                改写补丁
+              </button>
+            )}
+            {fullLines && (
+              <button
+                type="button"
+                onClick={() => setExpanded((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-slate-300 hover:text-emerald-300"
+              >
+                {expanded ? (
+                  <>
+                    <Minimize2 className="h-3 w-3" />
+                    收起切片
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3 w-3" />
+                    展开全文件
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="max-h-[420px] overflow-auto py-2 font-mono text-[11px] leading-5">
           {displayLines.map((row) => {
             const isHighlighted =
               row.lineNumber >= highlightStart && row.lineNumber <= highlightEnd;
+            const isMasked = clozeMode && clozeLineSet.has(row.lineNumber);
+            const isCited = citedLine === row.lineNumber;
             return (
               <div
                 key={row.lineNumber}
                 className={`flex px-2 ${
-                  isHighlighted
-                    ? 'border-l-2 border-emerald-400 bg-emerald-500/10 text-slate-100'
-                    : 'border-l-2 border-transparent text-slate-400'
+                  isMasked
+                    ? 'border-l-2 border-amber-400 bg-amber-500/10 text-amber-200'
+                    : isHighlighted
+                      ? 'border-l-2 border-emerald-400 bg-emerald-500/10 text-slate-100'
+                      : 'border-l-2 border-transparent text-slate-400'
                 }`}
               >
-                <span
-                  className={`mr-3 w-9 shrink-0 select-none text-right ${
-                    isHighlighted ? 'text-emerald-300' : 'text-slate-600'
-                  }`}
-                >
-                  {row.lineNumber}
-                </span>
-                <span className="whitespace-pre">{renderHighlightedLine(row.content)}</span>
+                {onCiteLine ? (
+                  <button
+                    type="button"
+                    onClick={() => handleCite(row.lineNumber, row.content)}
+                    title="点击引用该行到回答"
+                    className={`mr-3 inline-flex w-9 shrink-0 select-none items-center justify-end text-right transition ${
+                      isCited
+                        ? 'text-emerald-300'
+                        : isHighlighted
+                          ? 'text-emerald-300 hover:text-white'
+                          : 'text-slate-600 hover:text-emerald-300'
+                    }`}
+                  >
+                    {isCited ? <Check className="h-3 w-3" /> : row.lineNumber}
+                  </button>
+                ) : (
+                  <span
+                    className={`mr-3 w-9 shrink-0 select-none text-right ${
+                      isHighlighted ? 'text-emerald-300' : 'text-slate-600'
+                    }`}
+                  >
+                    {row.lineNumber}
+                  </span>
+                )}
+                {isMasked ? (
+                  <span className="whitespace-pre italic text-amber-300/90">
+                    {`/* ___ [L${row.lineNumber}] 请思考并补全此处关键逻辑 ___ */`}
+                  </span>
+                ) : (
+                  <span className="whitespace-pre">{renderHighlightedLine(row.content)}</span>
+                )}
               </div>
             );
           })}

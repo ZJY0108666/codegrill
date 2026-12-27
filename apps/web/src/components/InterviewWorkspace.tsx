@@ -377,6 +377,8 @@ export function InterviewWorkspace({
     }
   };
 
+  const activeBlueprint = session.blueprint?.find((item) => item.turnIndex === session.currentTurn);
+
   return (
     <div className="space-y-6">
       <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
@@ -388,6 +390,11 @@ export function InterviewWorkspace({
           <span className="tabular-nums-text rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
             第 {session.currentTurn} / {session.maxTurns} 轮
           </span>
+          {activeBlueprint && (
+            <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-sans text-slate-200">
+              维度：{activeBlueprint.label}
+            </span>
+          )}
           <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-slate-300">
             {ROLE_LABELS[session.targetRole]}
           </span>

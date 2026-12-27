@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REPO_LIMITS } from '@codegrill/shared';
-import { buildRepoMap, estimateTokens, extractSymbols } from '../ast-extractor';
+import { buildRepoMap, computeSymbolHotspot, estimateTokens, extractSymbols } from '../ast-extractor';
 
 describe('ast-extractor', () => {
   it('extracts TypeScript symbols with exact 1-based line numbers', () => {
@@ -160,5 +160,37 @@ describe('ast-extractor', () => {
     expect(estimatedTokens).toBeLessThanOrEqual(REPO_LIMITS.maxRepoMapTokens);
     expect(estimateTokens(repoMap)).toBeLessThanOrEqual(REPO_LIMITS.maxRepoMapTokens);
     expect(repoMap).toContain('# Repo Map: org/big-repo@1234567');
+  });
+
+  it('ignores braces inside strings/comments and computes cyclomatic complexity & risk tags', () => {
+    const goCode = [
+      'func ProcessBatch(',
+      '    items []string,',
+      '    limit int,',
+      ') error {',
+      '    // ignored comment brace } }',
+      '    msg := "ignored string brace }"',
+      '    if len(items) == 0 && limit > 0 {',
+      '        return nil',
+      '    }',
+      '    go func() { _ = msg }()',
+      '    // TODO: add mutex lock',
+      '    return nil',
+      '}',
+    ].join('\n');
+
+    const symbols = extractSymbols('worker.go', 'go', goCode);
+    expect(symbols).toHaveLength(1);
+    expect(symbols[0]?.name).toBe('ProcessBatch');
+    expect(symbols[0]?.startLine).toBe(1);
+    expect(symbols[0]?.endLine).toBe(13);
+    expect(symbols[0]?.signature).toContain('limit int');
+    expect(symbols[0]?.complexity).toBeGreaterThanOrEqual(3);
+    expect(symbols[0]?.riskTags).toContain('async/concurrency');
+    expect(symbols[0]?.riskTags).toContain('todo');
+
+    const emptyCatch = computeSymbolHotspot(['try {', '  run();', '} catch (e) {}'], 1, 3);
+    expect(emptyCatch.riskTags).toContain('empty-catch');
+    expect(emptyCatch.riskScore).toBeGreaterThanOrEqual(4);
   });
 });

@@ -56,6 +56,26 @@ export interface RetryTurnPracticeResponse {
   session: InterviewSessionState;
 }
 
+export const InterviewBlueprintDimensionSchema = z.enum([
+  'core_flow',
+  'edge_and_fault',
+  'concurrency_perf',
+  'architecture',
+  'jd_deep_dive',
+  'testing_evolution',
+]);
+export type InterviewBlueprintDimension = z.infer<typeof InterviewBlueprintDimensionSchema>;
+
+export const InterviewBlueprintItemSchema = z.object({
+  turnIndex: z.number().int().min(1),
+  dimension: InterviewBlueprintDimensionSchema,
+  label: z.string().trim().min(1),
+  focusPrompt: z.string().trim().min(2),
+  targetFilePath: z.string().optional(),
+  targetSymbolName: z.string().optional(),
+});
+export type InterviewBlueprintItem = z.infer<typeof InterviewBlueprintItemSchema>;
+
 export const InterviewSessionStateSchema = z.object({
   id: z.string().trim().min(1),
   owner: z.string().trim().min(1),
@@ -69,6 +89,7 @@ export const InterviewSessionStateSchema = z.object({
   currentTurn: z.number().int().min(1),
   maxTurns: z.number().int().min(1),
   repoAnalysis: RepoAnalysisResultSchema,
+  blueprint: z.array(InterviewBlueprintItemSchema).optional(),
   turns: z.array(InterviewTurnRecordSchema),
   report: DiagnosticReportSchema.optional(),
   reportMarkdown: z.string().optional(),

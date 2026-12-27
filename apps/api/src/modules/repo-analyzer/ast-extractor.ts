@@ -162,10 +162,47 @@ function extractTypeScriptOrJsSymbols(
 function findBraceBlockEnd(lines: string[], startIndex: number): number {
   let depth = 0;
   let seenOpen = false;
+  let inBlockComment = false;
+  let activeQuote: '"' | "'" | '`' | null = null;
+
   for (let i = startIndex; i < lines.length; i += 1) {
     const line = lines[i] ?? '';
     for (let j = 0; j < line.length; j += 1) {
-      const ch = line[j];
+      const ch = line[j] ?? '';
+      const next = line[j + 1] ?? '';
+
+      if (inBlockComment) {
+        if (ch === '*' && next === '/') {
+          inBlockComment = false;
+          j += 1;
+        }
+        continue;
+      }
+
+      if (activeQuote) {
+        if (ch === '\\') {
+          j += 1;
+          continue;
+        }
+        if (ch === activeQuote) {
+          activeQuote = null;
+        }
+        continue;
+      }
+
+      if (ch === '/' && next === '/') {
+        break;
+      }
+      if (ch === '/' && next === '*') {
+        inBlockComment = true;
+        j += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        activeQuote = ch;
+        continue;
+      }
+
       if (ch === '{') {
         depth += 1;
         seenOpen = true;
@@ -178,6 +215,74 @@ function findBraceBlockEnd(lines: string[], startIndex: number): number {
     }
   }
   return startIndex + 1;
+}
+
+function collectHeaderText(
+  lines: string[],
+  startIndex: number,
+  terminators: string[],
+  maxLookahead = 4,
+): { header: string; hasTerminator: boolean } {
+  const parts: string[] = [];
+  for (let offset = 0; offset <= maxLookahead && startIndex + offset < lines.length; offset += 1) {
+    const raw = (lines[startIndex + offset] ?? '').trim();
+    if (!raw || raw.startsWith('//') || raw.startsWith('#')) {
+      if (offset === 0) break;
+      continue;
+    }
+    parts.push(raw);
+    if (terminators.some((term) => raw.includes(term))) {
+      return { header: parts.join(' '), hasTerminator: true };
+    }
+  }
+  return { header: parts.join(' '), hasTerminator: false };
+}
+
+export function computeSymbolHotspot(
+  lines: string[],
+  startLine: number,
+  endLine: number,
+): { complexity: number; riskScore: number; riskTags: string[] } {
+  const start = Math.max(0, startLine - 1);
+  const end = Math.min(lines.length, Math.max(startLine, endLine));
+  const slice = lines.slice(start, end).join('\n');
+
+  const branchMatches = slice.match(/\b(if|else\s+if|for|while|case|catch|match|elif|except)\b|&&|\|\|/g);
+  const complexity = 1 + (branchMatches ? branchMatches.length : 0);
+
+  let riskScore = Math.min(10, Math.max(0, (complexity - 1) * 0.6));
+  const riskTags: string[] = [];
+
+  if (/\b(async|await|Promise\.(?:all|race|allSettled)|chan|spawn)\b|\bgo\s+[A-Za-z_]/.test(slice)) {
+    riskScore += 3;
+    riskTags.push('async/concurrency');
+  }
+  if (/\b(mutex|lock|rwlock|semaphore|atomic|synchronized)\b/i.test(slice)) {
+    riskScore += 4;
+    riskTags.push('locking');
+  }
+  if (/\b(try|catch|except|throw|panic|unwrap|recover)\b/.test(slice)) {
+    riskScore += 2;
+    riskTags.push('error-handling');
+  }
+  if (/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(slice)) {
+    riskScore += 4;
+    riskTags.push('empty-catch');
+  }
+  if (/\b(TODO|FIXME|HACK|XXX)\b/.test(slice)) {
+    riskScore += 2;
+    riskTags.push('todo');
+  }
+  if (end - start >= 60) {
+    riskScore += 2;
+    riskTags.push('large-fn');
+  }
+
+  return {
+    complexity,
+    riskScore: Number(riskScore.toFixed(1)),
+    riskTags,
+  };
 }
 
 function extractPythonSymbols(content: string): CodeSymbol[] {
@@ -217,10 +322,11 @@ function extractPythonSymbols(content: string): CodeSymbol[] {
     const isMethod = Boolean(defMatch && currentClass && indent > currentClassIndent);
     const fullName = isMethod && currentClass ? `${currentClass}.${name}` : name;
 
+    const { header: pyHeader } = collectHeaderText(lines, i, [':'], 3);
     symbols.push({
       name: fullName,
       kind: classMatch ? 'class' : isMethod ? 'method' : 'function',
-      signature: compactSignature(trimmed.replace(/:$/, '')),
+      signature: compactSignature(pyHeader.replace(/:$/, '')),
       startLine: i + 1,
       endLine,
       exported: !name.startsWith('_'),
@@ -252,6 +358,7 @@ function extractGoSymbols(content: string): CodeSymbol[] {
     const name = methodMatch?.[1] ?? funcMatch?.[1] ?? structMatch?.[1] ?? ifaceMatch?.[1];
     if (!name) continue;
 
+    const { header: goHeader } = collectHeaderText(lines, i, ['{'], 3);
     const endLine = findBraceBlockEnd(lines, i);
     const kind: CodeSymbol['kind'] = methodMatch
       ? 'method'
@@ -264,7 +371,7 @@ function extractGoSymbols(content: string): CodeSymbol[] {
     symbols.push({
       name,
       kind,
-      signature: compactSignature(trimmed.replace(/\s*\{$/, '')),
+      signature: compactSignature(goHeader.replace(/\s*\{.*$/, '')),
       startLine: i + 1,
       endLine,
       exported: /^[A-Z]/.test(name),
@@ -444,25 +551,32 @@ export function extractSymbols(
   language: SupportedLanguage,
   content: string,
 ): CodeSymbol[] {
+  let raw: CodeSymbol[] = [];
   if (language === 'typescript') {
-    return extractTypeScriptOrJsSymbols(filePath, content, false);
+    raw = extractTypeScriptOrJsSymbols(filePath, content, false);
+  } else if (language === 'javascript') {
+    raw = extractTypeScriptOrJsSymbols(filePath, content, true);
+  } else if (language === 'python') {
+    raw = extractPythonSymbols(content);
+  } else if (language === 'go') {
+    raw = extractGoSymbols(content);
+  } else if (language === 'java') {
+    raw = extractJavaSymbols(content);
+  } else if (language === 'rust') {
+    raw = extractRustSymbols(content);
   }
-  if (language === 'javascript') {
-    return extractTypeScriptOrJsSymbols(filePath, content, true);
-  }
-  if (language === 'python') {
-    return extractPythonSymbols(content);
-  }
-  if (language === 'go') {
-    return extractGoSymbols(content);
-  }
-  if (language === 'java') {
-    return extractJavaSymbols(content);
-  }
-  if (language === 'rust') {
-    return extractRustSymbols(content);
-  }
-  return [];
+
+  if (raw.length === 0) return [];
+  const lines = content.split(/\r?\n/);
+  return raw.map((sym) => {
+    const hotspot = computeSymbolHotspot(lines, sym.startLine, sym.endLine);
+    return {
+      ...sym,
+      complexity: hotspot.complexity,
+      riskScore: hotspot.riskScore,
+      ...(hotspot.riskTags.length > 0 ? { riskTags: hotspot.riskTags } : {}),
+    };
+  });
 }
 
 export function buildPreviewSnippet(content: string, maxLines = 24): string {
@@ -517,7 +631,13 @@ export function buildRepoMap(input: BuildRepoMapInput): {
     ];
     for (const sym of file.symbols.slice(0, 15)) {
       const exp = sym.exported ? 'export ' : '';
-      lines.push(`- ${exp}${sym.kind} ${sym.name} [L${sym.startLine}-L${sym.endLine}]: ${sym.signature}`);
+      const hotspotSuffix =
+        sym.riskScore && sym.riskScore >= 4
+          ? ` {cc=${sym.complexity ?? 1}${sym.riskTags?.length ? `, risk=${sym.riskTags.slice(0, 2).join('|')}` : ''}}`
+          : '';
+      lines.push(
+        `- ${exp}${sym.kind} ${sym.name} [L${sym.startLine}-L${sym.endLine}]${hotspotSuffix}: ${sym.signature}`,
+      );
     }
     if (file.symbols.length === 0) {
       lines.push('- (no top-level symbols extracted)');

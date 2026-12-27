@@ -245,4 +245,35 @@ export class GitHubClientService {
 
     return data.content;
   }
+
+  async getRecentHotPaths(
+    owner: string,
+    repo: string,
+    branch: string,
+  ): Promise<Record<string, number>> {
+    const counts: Record<string, number> = {};
+    try {
+      const commits = await this.requestJson<Array<{ sha?: string }>>(
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=5`,
+      );
+      const shas = commits
+        .map((c) => c.sha)
+        .filter((sha): sha is string => typeof sha === 'string' && sha.length >= 7)
+        .slice(0, 2);
+
+      for (const sha of shas) {
+        const detail = await this.requestJson<{
+          files?: Array<{ filename?: string }>;
+        }>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(sha)}`);
+        for (const f of detail.files ?? []) {
+          if (f.filename) {
+            counts[f.filename] = (counts[f.filename] ?? 0) + 1;
+          }
+        }
+      }
+    } catch {
+      // Git churn is best-effort and must never block repository analysis.
+    }
+    return counts;
+  }
 }

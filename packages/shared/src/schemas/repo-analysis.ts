@@ -32,6 +32,9 @@ export const CodeSymbolSchema = z
     startLine: z.number().int().positive(),
     endLine: z.number().int().positive(),
     exported: z.boolean(),
+    complexity: z.number().int().positive().optional(),
+    riskScore: z.number().nonnegative().optional(),
+    riskTags: z.array(z.string()).optional(),
   })
   .refine((s) => s.endLine >= s.startLine, {
     message: 'endLine 必须大于或等于 startLine。',

@@ -171,7 +171,7 @@ export class RepoAnalyzerService {
       selected: selectedFiles.length,
     });
 
-    const [readmeContent, manifests, indexedFileCandidates] = await Promise.all([
+    const [readmeContent, manifests, indexedFileCandidates, hotPaths] = await Promise.all([
       filtered.readmeFile
         ? this.githubClient
             .getFileContent(owner, repo, filtered.readmeFile.path, commitSha)
@@ -206,6 +206,9 @@ export class RepoAnalyzerService {
           fullContent: text,
         } satisfies IndexedFile;
       }),
+      typeof this.githubClient.getRecentHotPaths === 'function'
+        ? this.githubClient.getRecentHotPaths(owner, repo, targetBranch).catch(() => ({} as Record<string, number>))
+        : Promise.resolve({} as Record<string, number>),
     ]);
 
     const validManifests: ManifestSummary[] = manifests.filter(
@@ -233,15 +236,28 @@ export class RepoAnalyzerService {
 
     const indexedFiles: IndexedFile[] = rawIndexedFiles
       .map((file) => {
+        let nextScore = file.score;
+        const nextReasons = [...file.scoreReasons];
         const inDeg = importGraph.inDegreeByPath[file.path] ?? 0;
         if (inDeg > 0) {
-          return {
-            ...file,
-            score: Number((file.score + inDeg * 1.5).toFixed(2)),
-            scoreReasons: [...file.scoreReasons, `hub:in=${inDeg}`],
-          };
+          nextScore += inDeg * 1.5;
+          nextReasons.push(`hub:in=${inDeg}`);
         }
-        return file;
+        const touches = hotPaths[file.path] ?? 0;
+        if (touches > 0) {
+          nextScore += Math.min(6, touches * 2);
+          nextReasons.push(`churn:${touches}`);
+        }
+        const maxRisk = file.symbols.reduce((max, s) => Math.max(max, s.riskScore ?? 0), 0);
+        if (maxRisk >= 4) {
+          nextScore += Math.min(5, maxRisk * 0.4);
+          nextReasons.push(`hotspot:${maxRisk.toFixed(1)}`);
+        }
+        return {
+          ...file,
+          score: Number(nextScore.toFixed(2)),
+          scoreReasons: nextReasons,
+        };
       })
       .sort((a, b) => b.score - a.score);
 

@@ -148,6 +148,123 @@ export function verifyCodeEvidence(
   return { valid: true, matchedFile };
 }
 
+const GENERIC_CODE_TOKENS = new Set([
+  'http',
+  'https',
+  'json',
+  'true',
+  'false',
+  'null',
+  'none',
+  'nil',
+  'void',
+  'async',
+  'await',
+  'error',
+  'return',
+  'const',
+  'function',
+  'class',
+  'struct',
+  'interface',
+  'string',
+  'number',
+  'boolean',
+  'todo',
+  'fixme',
+]);
+
+function extractCitedIdentifiers(question: string): string[] {
+  const matches = question.match(/`([^`]{2,48})`/g) ?? [];
+  const ids = new Set<string>();
+  for (const raw of matches) {
+    const token = raw.slice(1, -1).trim();
+    if (!token) continue;
+    if (token.includes('/') || token.includes('\\')) continue;
+    if (/^L\d+(?:-L\d+)?$/i.test(token)) continue;
+    if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(token)) continue;
+    const leaf = token.split('.').pop() ?? token;
+    if (leaf.length < 3 || GENERIC_CODE_TOKENS.has(leaf.toLowerCase())) continue;
+    ids.add(leaf);
+  }
+  return Array.from(ids);
+}
+
+export function narrowEvidenceWindow(
+  evidence: CodeEvidence,
+  file: IndexedFile | undefined,
+  questionText: string,
+  maxSpan = 60,
+): CodeEvidence {
+  const currentSpan = evidence.endLine - evidence.startLine + 1;
+  if (!file || currentSpan <= maxSpan) {
+    return evidence;
+  }
+
+  const lines = (file.fullContent ?? file.previewSnippet).split(/\r?\n/);
+  const cited = extractCitedIdentifiers(questionText);
+  let anchorLine = evidence.startLine;
+
+  if (cited.length > 0) {
+    let bestHits = 0;
+    for (let ln = evidence.startLine; ln <= Math.min(evidence.endLine, lines.length); ln += 1) {
+      const content = lines[ln - 1] ?? '';
+      let hits = 0;
+      for (const id of cited) {
+        if (content.includes(id)) hits += 1;
+      }
+      if (hits > bestHits) {
+        bestHits = hits;
+        anchorLine = ln;
+      }
+    }
+  }
+
+  const half = Math.floor(maxSpan / 2);
+  let nextStart = Math.max(evidence.startLine, anchorLine - half);
+  let nextEnd = nextStart + maxSpan - 1;
+  if (nextEnd > evidence.endLine) {
+    nextEnd = evidence.endLine;
+    nextStart = Math.max(evidence.startLine, nextEnd - maxSpan + 1);
+  }
+
+  return {
+    ...evidence,
+    startLine: nextStart,
+    endLine: nextEnd,
+  };
+}
+
+export function verifyQuestionGroundTruth(
+  question: string,
+  evidence: CodeEvidence,
+  file: IndexedFile | undefined,
+): EvidenceVerificationResult {
+  if (!file || !file.fullContent) {
+    return { valid: true, matchedFile: file };
+  }
+
+  const symbolLeaf = (evidence.symbolName.split('.').pop() ?? evidence.symbolName).toLowerCase();
+  const cited = extractCitedIdentifiers(question).filter(
+    (id) => id.toLowerCase() !== symbolLeaf,
+  );
+  if (cited.length < 2) {
+    return { valid: true, matchedFile: file };
+  }
+
+  const fileText = file.fullContent;
+  const hitCount = cited.filter((id) => fileText.includes(id)).length;
+  if (hitCount === 0) {
+    return {
+      valid: false,
+      reason: `问题中引用的内部标识符（${cited.slice(0, 4).join(', ')}）均未出现在 "${file.path}" 源码中，请严格基于实际代码重新提问。`,
+      matchedFile: file,
+    };
+  }
+
+  return { valid: true, matchedFile: file };
+}
+
 export function pickFallbackEvidence(
   indexedFiles: IndexedFile[],
   usedKeys: Set<string>,

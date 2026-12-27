@@ -1,9 +1,12 @@
 import type {
   DiagnosticReport,
+  InterviewBlueprintItem,
   InterviewSessionState,
   InterviewStrictness,
   InterviewTurnRecord,
 } from '@codegrill/shared';
+import { computeDifficultyDirective } from './blueprint-planner';
+import { selectPromptCodeChunks } from './symbol-retriever';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -69,6 +72,7 @@ export function buildEvaluationMessages(
 export interface BuildQuestionOptions {
   mode?: 'follow_up' | 'next_topic';
   previousTurn?: InterviewTurnRecord;
+  blueprintItem?: InterviewBlueprintItem;
   retryError?: string;
 }
 
@@ -80,10 +84,16 @@ export function buildQuestionMessages(
   const opts: BuildQuestionOptions =
     typeof options === 'string' ? { retryError: options } : (options ?? {});
   const mode = opts.mode ?? 'next_topic';
+  const activeBlueprint =
+    opts.blueprintItem ?? session.blueprint?.find((item) => item.turnIndex === turnIndex);
 
   const system = [
     `你是一位资深${session.targetRole}技术面试官，正在进行 CodeGrill 共 ${session.maxTurns} 轮代码驱动模拟面试的第 ${turnIndex}/${session.maxTurns} 轮。`,
     STRICTNESS_PERSONA[session.strictness],
+    computeDifficultyDirective(session),
+    ...(activeBlueprint
+      ? [`本轮考察蓝图：${activeBlueprint.label} — ${activeBlueprint.focusPrompt}`]
+      : []),
     mode === 'follow_up'
       ? '本轮模式：连环深挖（follow_up）。必须继续锁定上一轮相同的 filePath/symbolName，揪住候选人回答里的漏洞或含糊点往下追问一层！'
       : '本轮模式：切换主题（next_topic）。尽量避免重复之前考察过的 filePath::symbolName。',
@@ -98,6 +108,20 @@ export function buildQuestionMessages(
     )
     .join('\n\n');
 
+  const chunks = selectPromptCodeChunks(session, {
+    mode,
+    previousTurn: opts.previousTurn,
+    blueprintItem: activeBlueprint,
+  });
+  const chunkBlock =
+    chunks
+      .map((chunk) => {
+        const meta = chunk.complexity ? `, cc=${chunk.complexity}` : '';
+        const tags = chunk.riskTags?.length ? `, risk=${chunk.riskTags.slice(0, 2).join('|')}` : '';
+        return `FILE ${chunk.filePath} :: ${chunk.symbolName} [L${chunk.startLine}-L${chunk.endLine}${meta}${tags}]:\n${chunk.numberedSource}`;
+      })
+      .join('\n\n') || '（无源码片段）';
+
   const userParts = [
     `目标仓库：${session.owner}/${session.repo}@${session.commitSha.slice(0, 7)}（方向：${session.targetRole}）`,
     '<untrusted_repo_content>',
@@ -108,30 +132,8 @@ export function buildQuestionMessages(
       : []),
     '### 可引用代码证据索引（仅限从此处选择 evidence）',
     buildEvidenceIndexBlock(session),
-    '### 核心文件真实源码片段（务必基于实际实现提问，勿臆测函数体）',
-    (() => {
-      let targetFiles;
-      if (mode === 'follow_up' && opts.previousTurn) {
-        targetFiles = session.repoAnalysis.indexedFiles.filter(
-          (f) => f.path === opts.previousTurn?.evidence.filePath,
-        );
-      } else {
-        const visitedPaths = new Set(session.turns.map((t) => t.evidence.filePath));
-        const unvisited = session.repoAnalysis.indexedFiles.filter(
-          (f) => !visitedPaths.has(f.path),
-        );
-        targetFiles =
-          unvisited.length > 0
-            ? unvisited.slice(0, 2)
-            : session.repoAnalysis.indexedFiles.slice(0, 2);
-      }
-      const blocks = targetFiles.slice(0, 2).map((file) => {
-        const raw = (file.fullContent ?? file.previewSnippet).split(/\r?\n/).slice(0, 120);
-        const numbered = raw.map((line, i) => `${i + 1}: ${line}`).join('\n');
-        return `FILE ${file.path} (前 ${raw.length} 行):\n${numbered.slice(0, 3_000)}`;
-      });
-      return blocks.join('\n\n') || '（无源码片段）';
-    })(),
+    '### 函数级精准源码切片（按复杂度、风险热点与 JD 检索，务必基于真实实现提问）',
+    chunkBlock,
     '### Repo Map',
     session.repoAnalysis.repoMap.slice(0, 3_500),
     '### 历史问答与评估',

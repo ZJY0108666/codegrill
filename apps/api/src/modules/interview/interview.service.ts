@@ -25,12 +25,15 @@ import {
   RepoAnalyzerService,
   type AnalyzeProgressEvent,
 } from '../repo-analyzer/repo-analyzer.service';
+import { buildInterviewBlueprint } from './blueprint-planner';
 import {
   buildCodeSlice,
   countConsecutiveSameFileTurns,
   evidenceKey,
+  narrowEvidenceWindow,
   pickFallbackEvidence,
   verifyCodeEvidence,
+  verifyQuestionGroundTruth,
 } from './evidence-verifier';
 import { LlmClientService } from './llm-client.service';
 import {
@@ -131,6 +134,12 @@ export class InterviewService {
       currentTurn: 1,
       maxTurns: parsed.data.maxTurns,
       repoAnalysis: analysis,
+      blueprint: buildInterviewBlueprint(
+        analysis,
+        parsed.data.maxTurns,
+        parsed.data.targetRole,
+        parsed.data.jdText,
+      ),
       turns: [],
       tokenUsed: 0,
       llmMode: this.llmClient.getMode(),
@@ -549,7 +558,27 @@ export class InterviewService {
           continue;
         }
 
-        const q: InterviewQuestion = validated.data;
+        const groundTruth = verifyQuestionGroundTruth(
+          validated.data.question,
+          validated.data.evidence,
+          verified.matchedFile,
+        );
+        if (!groundTruth.valid) {
+          lastError = groundTruth.reason ?? '问题引用的代码标识符未出现在目标文件中';
+          this.telemetry?.recordEvidenceRetry();
+          continue;
+        }
+
+        const narrowedEvidence = narrowEvidenceWindow(
+          validated.data.evidence,
+          verified.matchedFile,
+          validated.data.question,
+          60,
+        );
+        const q: InterviewQuestion = {
+          ...validated.data,
+          evidence: narrowedEvidence,
+        };
         const { codeSnippet, codeSlice } = this.attachSlice(session, q.evidence);
         return {
           turn: {
@@ -573,13 +602,22 @@ export class InterviewService {
       mode === 'follow_up' && options?.previousTurn
         ? { evidence: options.previousTurn.evidence }
         : pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys);
-    const { codeSnippet, codeSlice } = this.attachSlice(session, picked.evidence);
+    const matchedFallbackFile = session.repoAnalysis.indexedFiles.find(
+      (f) => f.path === picked.evidence.filePath,
+    );
+    const narrowedFallback = narrowEvidenceWindow(
+      picked.evidence,
+      matchedFallbackFile,
+      fallbackQ.question,
+      60,
+    );
+    const { codeSnippet, codeSlice } = this.attachSlice(session, narrowedFallback);
     this.telemetry?.recordEvidenceFallback();
 
     return {
       turn: {
         ...fallbackQ,
-        evidence: picked.evidence,
+        evidence: narrowedFallback,
         codeSnippet,
         codeSlice,
         isFollowUp: mode === 'follow_up',

@@ -3,8 +3,10 @@ import type { IndexedFile, InterviewTurnRecord } from '@codegrill/shared';
 import {
   buildCodeSlice,
   countConsecutiveSameFileTurns,
+  narrowEvidenceWindow,
   pickFallbackEvidence,
   verifyCodeEvidence,
+  verifyQuestionGroundTruth,
 } from '../evidence-verifier';
 
 const SAMPLE_FILES: IndexedFile[] = [
@@ -159,5 +161,47 @@ describe('evidence-verifier', () => {
       ]),
     ).toBe(2);
     expect(countConsecutiveSameFileTurns([makeTurn(1, 'b.ts'), makeTurn(2, 'a.ts')])).toBe(1);
+  });
+
+  it('narrows oversized evidence ranges to <= 60 lines anchored on cited identifiers', () => {
+    const lines = Array.from({ length: 200 }, (_, i) =>
+      i === 149 ? '  const retryBudget = computeBackoff(attempt);' : `  const v${i + 1} = ${i + 1};`,
+    );
+    const largeFile: IndexedFile = {
+      ...SAMPLE_FILES[0]!,
+      lineCount: 200,
+      fullContent: lines.join('\n'),
+    };
+    const narrowed = narrowEvidenceWindow(
+      { filePath: largeFile.path, symbolName: 'TokenService', startLine: 1, endLine: 200 },
+      largeFile,
+      '请解释 `retryBudget` 和 `computeBackoff` 如何避免重试风暴？',
+      60,
+    );
+    expect(narrowed.endLine - narrowed.startLine + 1).toBeLessThanOrEqual(60);
+    expect(narrowed.startLine).toBeLessThanOrEqual(150);
+    expect(narrowed.endLine).toBeGreaterThanOrEqual(150);
+  });
+
+  it('rejects questions citing multiple fabricated internal identifiers missing from source', () => {
+    const realFile: IndexedFile = {
+      ...SAMPLE_FILES[0]!,
+      fullContent: 'export function verify(token: string) { return checkSignature(token); }',
+    };
+    const ev = { filePath: realFile.path, symbolName: 'verify', startLine: 1, endLine: 1 };
+
+    const hallucinated = verifyQuestionGroundTruth(
+      '在 `verify` 里，`ghostCacheMap` 和 `magicFallbackPool` 是如何同步的？',
+      ev,
+      realFile,
+    );
+    expect(hallucinated.valid).toBe(false);
+
+    const grounded = verifyQuestionGroundTruth(
+      '在 `verify` 里，`checkSignature` 抛错时会如何处理？',
+      ev,
+      realFile,
+    );
+    expect(grounded.valid).toBe(true);
   });
 });

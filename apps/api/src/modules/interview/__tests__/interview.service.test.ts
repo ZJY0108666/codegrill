@@ -382,4 +382,139 @@ describe('InterviewService', () => {
     expect(next.turns[0]?.evaluation?.rubric?.totalScore).toBe(5);
     expect(next.turns[1]?.isFollowUp).toBe(false);
   });
+
+  it('generates and caches turn coding challenges with bank fallback and live LLM validation', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    // Mock mode returns bank challenge instantly and caches it on the turn.
+    const bankChallenge = await service.generateTurnChallenge(session.id, 1, { preferBank: true });
+    expect(bankChallenge.source).toBe('bank');
+    expect(bankChallenge.tests.length).toBeGreaterThanOrEqual(3);
+
+    const cached = await service.generateTurnChallenge(session.id, 1, { preferBank: false });
+    expect(cached.title).toBe(bankChallenge.title);
+
+    // Invalid turn index returns 404.
+    await expect(service.generateTurnChallenge(session.id, 99)).rejects.toMatchObject({
+      httpStatus: 404,
+    });
+
+    const session2 = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    // Live LLM challenge overrides when valid JSON matches CodeChallengeSchema.
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    vi.spyOn(llm, 'generateJson').mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        title: '缓存键值规范化',
+        description: '实现 normalizeKey(raw)，去除首尾空格并转为小写。',
+        functionName: 'normalizeKey',
+        starterCode: 'function normalizeKey(raw) {\n  return raw;\n}',
+        referenceSolution: 'function normalizeKey(raw) {\n  return raw.trim().toLowerCase();\n}',
+        tests: [
+          { name: 'basic', args: ['  Foo '], expected: 'foo' },
+          { name: 'empty', args: ['   '], expected: '' },
+          { name: 'lower', args: ['bar'], expected: 'bar' },
+        ],
+        hint: '使用 trim 和 toLowerCase。',
+      }),
+      tokensUsed: 180,
+    });
+
+    const liveChallenge = await service.generateTurnChallenge(session2.id, 1);
+    expect(liveChallenge.source).toBe('llm');
+    expect(liveChallenge.functionName).toBe('normalizeKey');
+  });
+
+  it('merges parallel split core and star report calls in live mode', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+    await service.submitAnswer(session.id, { answer: '在 getCache 中通过请求去重和超时降级保证稳定性。' });
+
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    const genSpy = vi.spyOn(llm, 'generateJson').mockImplementation(async (msgs) => {
+      const sys = msgs[0]?.content ?? '';
+      if (sys.includes('不要输出 starRewrites')) {
+        return {
+          rawJson: JSON.stringify({
+            overallScore: 84,
+            dimensions: {
+              codeDepth: 86,
+              edgeAndFault: 80,
+              concurrencyPerf: 82,
+              architecture: 85,
+              jdAlignment: 87,
+            },
+            summary: '核心思路扎实，代码理解准确，建议进一步补齐量化指标。',
+            strengths: ['准确引用 getCache 职责与并发去重策略'],
+            blindSpots: [
+              {
+                title: '缺乏容量上限分析',
+                severity: 'medium',
+                analysis: '未说明长时间运行后 Map 键数量增长与回收策略。',
+                suggestion: '对比 LRU 与 TTL 淘汰方案并补充监控。',
+                evidence: {
+                  filePath: 'src/cache.ts',
+                  symbolName: 'getCache',
+                  startLine: 10,
+                  endLine: 45,
+                },
+              },
+            ],
+          }),
+          tokensUsed: 300,
+        };
+      }
+      return {
+        rawJson: JSON.stringify({
+          starRewrites: [
+            {
+              title: '并发去重优化',
+              situation: '多组件同时发起相同请求造成重复开销。',
+              task: '统一收敛去重与超时降级。',
+              action: '围绕 getCache 增加请求合并与错误边界。',
+              result: '减少冗余请求（[填入实际指标]）。',
+              markdown: '- **并发去重优化**：围绕 `getCache` 增加请求合并（`[填入实际指标]`）。',
+            },
+            {
+              title: '边界容错加固',
+              situation: '异常路径缺少显式降级。',
+              task: '提升关键路径稳定性。',
+              action: '补齐超时阈值与错误分类。',
+              result: '降低故障扩散风险（[填入实际指标]）。',
+              markdown: '- **边界容错加固**：补齐超时阈值与错误分类（`[填入实际指标]`）。',
+            },
+          ],
+        }),
+        tokensUsed: 200,
+      };
+    });
+
+    const finished = await service.finishSessionEarly(session.id);
+    expect(genSpy).toHaveBeenCalledTimes(2);
+    expect(finished.report?.overallScore).toBe(84);
+    expect(finished.report?.starRewrites).toHaveLength(2);
+    expect(finished.report?.blindSpots[0]?.title).toBe('缺乏容量上限分析');
+  });
 });

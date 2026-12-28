@@ -16,6 +16,7 @@ import type { Request, Response } from 'express';
 import {
   ErrorCode,
   type ApiErrorPayload,
+  type CodeChallenge,
   type InterviewSessionState,
   type InterviewSessionSummary,
   type RetryTurnPracticeResponse,
@@ -189,6 +190,20 @@ export class InterviewController {
   ): Promise<RetryTurnPracticeResponse> {
     try {
       return await this.interviewService.retryTurnPractice(id, Number(turnIndex), body);
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Post(':id/turns/:turnIndex/challenge')
+  @HttpCode(200)
+  async generateChallenge(
+    @Param('id') id: string,
+    @Param('turnIndex') turnIndex: string,
+    @Body() body: unknown,
+  ): Promise<CodeChallenge> {
+    try {
+      return await this.interviewService.generateTurnChallenge(id, Number(turnIndex), body);
     } catch (error) {
       throw toHttpException(error);
     }

@@ -134,6 +134,13 @@ Lightweight container readiness probe returning `{ "ready": true, "service": "co
 - Re-evaluates a specific turn with the new practice answer, appends to `turn.practiceAttempts` (keeps latest 5), and returns `{ turnIndex, previousEvaluation?, attempt, deltaTotalScore?, deltaDepthScore?, session }`.
 - Shares the per-session concurrency lock (`409 SESSION_BUSY`).
 
+#### `POST /api/interviews/:id/turns/:turnIndex/challenge`
+- **Status**: `200 OK`
+- **Body** (`GenerateChallengeRequestSchema`, optional): `{ "preferBank": boolean }`.
+- Returns a self-contained pure-JavaScript coding challenge (`CodeChallenge`: `title`, `description`, `functionName`, `starterCode`, `referenceSolution`, `tests`, `hint`, `source: 'llm' | 'bank'`) inspired by the turn's code evidence.
+- **Zero server-side execution**: Challenges execute exclusively inside an isolated browser Web Worker sandbox with timeout termination (`2,000 ms`).
+- Cached per turn when generated with `preferBank: false`; falls back cleanly to the built-in verified bank on timeout or invalid LLM schema.
+
 #### `POST /api/interviews/:id/answer-stream` (SSE)
 - **Status**: `200 OK`
 - **Body**: Same as `POST /api/interviews/:id/answer`.

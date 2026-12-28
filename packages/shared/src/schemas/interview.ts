@@ -134,3 +134,15 @@ export const DiagnosticReportSchema = z.object({
   englishStarRewrites: z.array(StarRewriteSchema).max(3).optional(),
 });
 export type DiagnosticReport = z.infer<typeof DiagnosticReportSchema>;
+
+export const ReportCorePartSchema = DiagnosticReportSchema.omit({
+  starRewrites: true,
+  englishStarRewrites: true,
+});
+export type ReportCorePart = z.infer<typeof ReportCorePartSchema>;
+
+export const ReportStarPartSchema = z.object({
+  starRewrites: z.array(StarRewriteSchema).min(2).max(3),
+  englishStarRewrites: z.array(StarRewriteSchema).max(3).optional(),
+});
+export type ReportStarPart = z.infer<typeof ReportStarPartSchema>;

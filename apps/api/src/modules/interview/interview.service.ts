@@ -1,18 +1,24 @@
 import crypto from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import {
+  CodeChallengeSchema,
   CreateInterviewRequestSchema,
-  DiagnosticReportSchema,
   ErrorCode,
+  GenerateChallengeRequestSchema,
   InterviewQuestionSchema,
+  ReportCorePartSchema,
+  ReportStarPartSchema,
   SubmitAnswerRequestSchema,
   TurnEvaluationSchema,
+  type CodeChallenge,
   type CodeEvidence,
   type CodeSlice,
   type DiagnosticReport,
   type InterviewQuestion,
   type InterviewSessionState,
   type InterviewTurnRecord,
+  type ReportCorePart,
+  type ReportStarPart,
   type RetryTurnPracticeResponse,
   type SharedReportPayload,
   type SseInterviewEvent,
@@ -26,6 +32,7 @@ import {
   type AnalyzeProgressEvent,
 } from '../repo-analyzer/repo-analyzer.service';
 import { buildInterviewBlueprint } from './blueprint-planner';
+import { pickBankChallenge } from './challenge-bank';
 import {
   buildCodeSlice,
   countConsecutiveSameFileTurns,
@@ -37,6 +44,7 @@ import {
 } from './evidence-verifier';
 import { LlmClientService } from './llm-client.service';
 import {
+  buildChallengeMessages,
   buildEvaluationMessages,
   buildQuestionMessages,
   buildReportMessages,
@@ -333,6 +341,80 @@ export class InterviewService {
     }
   }
 
+  async generateTurnChallenge(
+    id: string,
+    turnIndex: number,
+    rawBody?: unknown,
+  ): Promise<CodeChallenge> {
+    if (!Number.isInteger(turnIndex) || turnIndex < 1) {
+      throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, '轮次编号不合法。', 400);
+    }
+
+    const parsed = GenerateChallengeRequestSchema.safeParse(rawBody ?? {});
+    const preferBank = parsed.success ? parsed.data.preferBank : false;
+
+    const session = await this.getSession(id);
+    const targetTurn = session.turns.find((t) => t.turnIndex === turnIndex);
+    if (!targetTurn) {
+      throw new RepoAnalyzerError(
+        ErrorCode.NOT_FOUND,
+        `未找到第 ${turnIndex} 轮提问记录。`,
+        404,
+      );
+    }
+
+    if (targetTurn.challenge && !preferBank) {
+      return targetTurn.challenge;
+    }
+
+    let challenge: CodeChallenge;
+    let tokensUsed = 0;
+
+    if (preferBank || this.llmClient.getMode() === 'mock') {
+      challenge = pickBankChallenge(
+        targetTurn.evidence.filePath,
+        targetTurn.evidence.symbolName,
+        targetTurn.intent,
+      );
+    } else {
+      try {
+        const messages = buildChallengeMessages(session, targetTurn);
+        const res = await this.llmClient.generateJson(messages, 'fast', 35_000);
+        tokensUsed = res.tokensUsed;
+        const rawObj = extractJsonObject(res.rawJson);
+        const validated = CodeChallengeSchema.safeParse(rawObj);
+        if (validated.success) {
+          challenge = { ...validated.data, source: 'llm' };
+        } else {
+          challenge = pickBankChallenge(
+            targetTurn.evidence.filePath,
+            targetTurn.evidence.symbolName,
+            targetTurn.intent,
+          );
+        }
+      } catch {
+        challenge = pickBankChallenge(
+          targetTurn.evidence.filePath,
+          targetTurn.evidence.symbolName,
+          targetTurn.intent,
+        );
+      }
+    }
+
+    // Never block or collide with an in-flight answer-stream lock so users can practice while waiting.
+    if (!this.activeSessionLocks.has(id)) {
+      targetTurn.challenge = challenge;
+      session.tokenUsed += tokensUsed;
+      session.updatedAt = new Date().toISOString();
+      this.telemetry?.addTokens(tokensUsed);
+      await this.sessionStore.update(session).catch(() => undefined);
+    } else if (tokensUsed > 0) {
+      this.telemetry?.addTokens(tokensUsed);
+    }
+
+    return challenge;
+  }
+
   async submitAnswerWithProgress(
     id: string,
     rawBody: unknown,
@@ -389,6 +471,18 @@ export class InterviewService {
     });
 
     const consecutive = countConsecutiveSameFileTurns(session.turns);
+
+    // Speculative parallelism: while the answer is being evaluated, pre-generate the
+    // next_topic question in the background. If the evaluation asks for a follow-up the
+    // pre-generated turn is discarded; otherwise it removes a full LLM round-trip.
+    const nextTurnIndex = session.currentTurn + 1;
+    const pregeneration: Promise<{ turn: InterviewTurnRecord; tokensUsed: number } | null> | null =
+      session.currentTurn < session.maxTurns && this.llmClient.getMode() === 'live'
+        ? this.generateTurnWithVerification(session, nextTurnIndex, { mode: 'next_topic' }).catch(
+            () => null,
+          )
+        : null;
+
     const { evaluation, tokensUsed: evalTokens } = await this.evaluateTurnAnswer(
       session,
       activeTurn,
@@ -406,7 +500,6 @@ export class InterviewService {
     });
 
     if (session.currentTurn < session.maxTurns) {
-      const nextTurnIndex = session.currentTurn + 1;
       const mode: 'follow_up' | 'next_topic' =
         evaluation.action === 'follow_up' && consecutive < 2 ? 'follow_up' : 'next_topic';
 
@@ -425,16 +518,36 @@ export class InterviewService {
         message: `正在生成第 ${nextTurnIndex}/${session.maxTurns} 轮追问…`,
       });
 
-      const { turn, tokensUsed } = await this.generateTurnWithVerification(session, nextTurnIndex, {
-        mode,
-        previousTurn: activeTurn,
-        onVerifying: () =>
-          onEvent?.({
-            type: 'stage',
-            stage: 'verifying_evidence',
-            message: '正在强校验追问引用的文件路径、符号与行号…',
-          }),
-      });
+      let generated: { turn: InterviewTurnRecord; tokensUsed: number } | null = null;
+      if (pregeneration) {
+        if (mode === 'next_topic') {
+          generated = await pregeneration;
+          if (generated) {
+            onEvent?.({
+              type: 'stage',
+              stage: 'verifying_evidence',
+              message: '正在强校验追问引用的文件路径、符号与行号…',
+            });
+          }
+        } else {
+          void pregeneration.then((r) => {
+            if (r) this.telemetry?.addTokens(r.tokensUsed);
+          });
+        }
+      }
+
+      const { turn, tokensUsed } =
+        generated ??
+        (await this.generateTurnWithVerification(session, nextTurnIndex, {
+          mode,
+          previousTurn: activeTurn,
+          onVerifying: () =>
+            onEvent?.({
+              type: 'stage',
+              stage: 'verifying_evidence',
+              message: '正在强校验追问引用的文件路径、符号与行号…',
+            }),
+        }));
       session.turns.push(turn);
       session.currentTurn = nextTurnIndex;
       session.tokenUsed += tokensUsed;
@@ -636,12 +749,48 @@ export class InterviewService {
       };
     }
 
+    // Core scoring (strong model) and STAR rewriting (fast model) are independent, so they
+    // run in parallel: total latency becomes max(core, star) instead of their sum.
+    const [core, stars] = await Promise.all([
+      this.generateReportCore(session),
+      this.generateReportStars(session),
+    ]);
+
+    const tokensUsed = core.tokensUsed + stars.tokensUsed;
+    if (core.part && stars.part) {
+      return {
+        report: {
+          ...core.part,
+          starRewrites: stars.part.starRewrites,
+          ...(stars.part.englishStarRewrites
+            ? { englishStarRewrites: stars.part.englishStarRewrites }
+            : {}),
+        },
+        tokensUsed,
+      };
+    }
+
+    const mockReport = this.llmClient.generateMockReport(session);
+    const englishStars = stars.part?.englishStarRewrites ?? mockReport.englishStarRewrites;
+    return {
+      report: {
+        ...(core.part ?? mockReport),
+        starRewrites: stars.part?.starRewrites ?? mockReport.starRewrites,
+        ...(englishStars ? { englishStarRewrites: englishStars } : {}),
+      },
+      tokensUsed,
+    };
+  }
+
+  private async generateReportCore(
+    session: InterviewSessionState,
+  ): Promise<{ part: ReportCorePart | null; tokensUsed: number }> {
     let tokensUsed = 0;
     let lastError: string | undefined;
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const messages = buildReportMessages(session, lastError);
+        const messages = buildReportMessages(session, lastError, 'core');
         const modelTier = attempt === 0 ? 'strong' : 'fast';
         const res = await this.llmClient.generateJson(
           messages,
@@ -651,7 +800,7 @@ export class InterviewService {
         tokensUsed += res.tokensUsed;
 
         const rawObj = extractJsonObject(res.rawJson);
-        const validated = DiagnosticReportSchema.safeParse(rawObj);
+        const validated = ReportCorePartSchema.safeParse(rawObj);
         if (!validated.success) {
           lastError = validated.error.issues[0]?.message ?? '报告 Schema 校验失败';
           continue;
@@ -666,18 +815,39 @@ export class InterviewService {
           continue;
         }
 
-        return {
-          report: validated.data,
-          tokensUsed,
-        };
+        return { part: validated.data, tokensUsed };
       } catch (err) {
         lastError = err instanceof Error ? err.message : '报告生成失败';
       }
     }
 
-    return {
-      report: this.llmClient.generateMockReport(session),
-      tokensUsed,
-    };
+    return { part: null, tokensUsed };
+  }
+
+  private async generateReportStars(
+    session: InterviewSessionState,
+  ): Promise<{ part: ReportStarPart | null; tokensUsed: number }> {
+    let tokensUsed = 0;
+    let lastError: string | undefined;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const messages = buildReportMessages(session, lastError, 'star');
+        const res = await this.llmClient.generateJson(messages, 'fast', 90_000);
+        tokensUsed += res.tokensUsed;
+
+        const rawObj = extractJsonObject(res.rawJson);
+        const validated = ReportStarPartSchema.safeParse(rawObj);
+        if (!validated.success) {
+          lastError = validated.error.issues[0]?.message ?? 'STAR Schema 校验失败';
+          continue;
+        }
+        return { part: validated.data, tokensUsed };
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'STAR 生成失败';
+      }
+    }
+
+    return { part: null, tokensUsed };
   }
 }

@@ -157,16 +157,31 @@ export function buildQuestionMessages(
   ];
 }
 
+const REPORT_CORE_SCHEMA_HINT =
+  '{"overallScore": 0-100整数, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "dimensionDetails": {"codeDepth": {"score": 0-100, "grade": "S"|"A"|"B"|"C"|"D", "evidenceTurns": number[], "rationale": string, "improvementTip": string}, "edgeAndFault": 同结构, "concurrencyPerf": 同结构, "architecture": 同结构, "jdAlignment": 同结构}, "summary": string, "strengths": string[](1-5条), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6条)';
+
+const REPORT_STAR_SCHEMA_HINT =
+  '"starRewrites": [{"title": string, "situation": string, "task": string, "action": string, "result": string, "markdown": string}](2-3条), "englishStarRewrites": [同 STAR 结构，英文表达，2条]';
+
+export type ReportPromptPart = 'full' | 'core' | 'star';
+
 export function buildReportMessages(
   session: InterviewSessionState,
   retryError?: string,
+  part: ReportPromptPart = 'full',
 ): ChatMessage[] {
+  const schemaLines =
+    part === 'core'
+      ? ['本次只输出诊断评分部分（不要输出 starRewrites / englishStarRewrites）。输出 JSON Schema：', `${REPORT_CORE_SCHEMA_HINT}}`]
+      : part === 'star'
+        ? ['本次只输出简历改写部分，结合面试记录中候选人真实讲过的实现细节。输出 JSON Schema：', `{${REPORT_STAR_SCHEMA_HINT}}`]
+        : ['输出 JSON Schema：', `${REPORT_CORE_SCHEMA_HINT}, ${REPORT_STAR_SCHEMA_HINT}}`];
+
   const system = [
     `你是一位资深${session.targetRole}面试评审专家。请基于本次 ${session.maxTurns} 轮真实代码追问与候选人回答，生成客观、严苛且可落地的中文诊断报告与简历 STAR 改写建议。`,
     SYSTEM_SECURITY_CLAUSE,
     '真实性要求：严禁在 STAR 改写中编造未在对话或仓库中出现的百分比或量化数字（如“降低 60%”“提升 15%”）；若无真实数据，必须使用 `[填入实际指标]` 占位，且保持 concise 避免冗长推理。',
-    '输出 JSON Schema：',
-    '{"overallScore": 0-100整数, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "dimensionDetails": {"codeDepth": {"score": 0-100, "grade": "S"|"A"|"B"|"C"|"D", "evidenceTurns": number[], "rationale": string, "improvementTip": string}, "edgeAndFault": 同结构, "concurrencyPerf": 同结构, "architecture": 同结构, "jdAlignment": 同结构}, "summary": string, "strengths": string[](1-5条), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6条), "starRewrites": [{"title": string, "situation": string, "task": string, "action": string, "result": string, "markdown": string}](2-3条), "englishStarRewrites": [同 STAR 结构，英文表达，2条]}',
+    ...schemaLines,
   ].join('\n\n');
 
   const transcript = session.turns
@@ -193,6 +208,36 @@ export function buildReportMessages(
   return [
     { role: 'system', content: system },
     { role: 'user', content: userParts.join('\n\n') },
+  ];
+}
+
+export function buildChallengeMessages(
+  session: InterviewSessionState,
+  turn: InterviewTurnRecord,
+): ChatMessage[] {
+  const system = [
+    `你是一位资深${session.targetRole}技术面试官，请基于当前代码证据出一道可独立运行的纯 JavaScript 编程实战题（类似力扣简单/中等题），帮助候选人边练手边理解核心机制。`,
+    SYSTEM_SECURITY_CLAUSE,
+    '题目硬性约束：',
+    '1. 必须是同步纯函数，使用标准 ES2020 JavaScript（无 import/require/fetch/fs/DOM/setTimeout/Date.now/Math.random）。',
+    '2. functionName 必须是合法 JS 标识符；starterCode 与 referenceSolution 必须定义同名的顶层 function（如 function solve(...) { ... }）。',
+    '3. tests 必须包含 4~5 个确定性的 JSON 可序列化用例，每个用例含 name、args（参数数组）、expected。',
+    '4. referenceSolution 必须严格通过全部 tests 用例。',
+    '输出 JSON Schema：{"title": string, "description": string, "functionName": string, "starterCode": string, "referenceSolution": string, "tests": [{"name": string, "args": unknown[], "expected": unknown}], "hint": string}',
+  ].join('\n\n');
+
+  const user = [
+    `目标仓库：${session.owner}/${session.repo}@${session.commitSha.slice(0, 7)}`,
+    '<untrusted_repo_content>',
+    `参考代码位置：${turn.evidence.filePath}::${turn.evidence.symbolName} [L${turn.evidence.startLine}-L${turn.evidence.endLine}]`,
+    `考察意图：${turn.intent}`,
+    `当前代码片段：\n${(turn.codeSnippet || '').slice(0, 2_000)}`,
+    '</untrusted_repo_content>',
+  ].join('\n\n');
+
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
   ];
 }
 

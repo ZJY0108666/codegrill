@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CodeChallengeSchema } from './challenge';
 import {
   CodeEvidenceSchema,
   DiagnosticReportSchema,
@@ -43,6 +44,7 @@ export const InterviewTurnRecordSchema = z.object({
   turnFeedback: z.string().optional(),
   evaluation: TurnEvaluationSchema.optional(),
   practiceAttempts: z.array(TurnPracticeAttemptSchema).optional(),
+  challenge: CodeChallengeSchema.optional(),
   answeredAt: z.string().optional(),
 });
 export type InterviewTurnRecord = z.infer<typeof InterviewTurnRecordSchema>;

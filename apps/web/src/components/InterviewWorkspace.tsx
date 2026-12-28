@@ -3,14 +3,18 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   SubmitAnswerRequestSchema,
+  type CodeChallenge,
   type InterviewSessionState,
   type SseInterviewEvent,
+  type SseInterviewStage,
   type TurnEvaluation,
 } from '@codegrill/shared';
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Code2,
   Flag,
   Flame,
   Lightbulb,
@@ -21,8 +25,12 @@ import {
   RotateCcw,
   Send,
   SkipForward,
+  Sparkles,
   Terminal,
+  Trophy,
+  Zap,
 } from 'lucide-react';
+import { CodeChallengePanel } from './CodeChallengePanel';
 import { CodeEvidencePanel } from './CodeEvidencePanel';
 import {
   analyzeAnswerSignals,
@@ -80,9 +88,14 @@ export function InterviewWorkspace({
   const [isStreaming, setIsStreaming] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [stageMessage, setStageMessage] = useState('');
+  const [activeStage, setActiveStage] = useState<SseInterviewStage | null>(null);
   const [streamingText, setStreamingText] = useState('');
   const [streamingTurnIndex, setStreamingTurnIndex] = useState<number | null>(null);
   const [liveEvaluations, setLiveEvaluations] = useState<Record<number, TurnEvaluation>>({});
+  const [scoreToast, setScoreToast] = useState<{
+    turnIndex: number;
+    evaluation: TurnEvaluation;
+  } | null>(null);
   const [expandedFeedback, setExpandedFeedback] = useState<Record<number, boolean>>({});
   const [errorMessage, setErrorMessage] = useState('');
   const [isFinishing, setIsFinishing] = useState(false);
@@ -94,10 +107,51 @@ export function InterviewWorkspace({
   const [speechSupported, setSpeechSupported] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number>(session.currentTurn);
-  const [mobileTab, setMobileTab] = useState<'chat' | 'code'>('chat');
+  const [mobileTab, setMobileTab] = useState<'chat' | 'code' | 'challenge'>('chat');
+  const [rightTab, setRightTab] = useState<'evidence' | 'challenge'>('evidence');
+  const [challengesByTurn, setChallengesByTurn] = useState<Record<number, CodeChallenge>>({});
+  const [solvedTurns, setSolvedTurns] = useState<Record<number, boolean>>({});
 
   const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
+
+  const evaluatedList = session.turns
+    .map((t) => t.evaluation ?? liveEvaluations[t.turnIndex])
+    .filter((ev): ev is TurnEvaluation => Boolean(ev));
+  const avgRubricScore = (() => {
+    const rubricScores = evaluatedList
+      .map((ev) => ev.rubric?.totalScore)
+      .filter((n): n is number => typeof n === 'number');
+    if (rubricScores.length > 0) {
+      return Math.round(rubricScores.reduce((sum, n) => sum + n, 0) / rubricScores.length);
+    }
+    if (evaluatedList.length > 0) {
+      const avgDepth = evaluatedList.reduce((sum, ev) => sum + ev.depthScore, 0) / evaluatedList.length;
+      return Math.round(avgDepth * 20);
+    }
+    return null;
+  })();
+  const highScoreStreak = (() => {
+    let streak = 0;
+    for (let i = evaluatedList.length - 1; i >= 0; i -= 1) {
+      if ((evaluatedList[i]?.depthScore ?? 0) >= 4) {
+        streak += 1;
+      } else {
+        break;
+      }
+    }
+    return streak;
+  })();
+  const solvedCount = Object.values(solvedTurns).filter(Boolean).length;
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setShowHint(false);
@@ -256,6 +310,7 @@ export function InterviewWorkspace({
 
     setErrorMessage('');
     setIsStreaming(true);
+    setActiveStage('evaluating_answer');
     setStageMessage('正在提交回答并启动评估管线…');
     setStreamingText('');
     setStreamingTurnIndex(null);
@@ -294,9 +349,15 @@ export function InterviewWorkspace({
 
           const evt = JSON.parse(dataLine) as SseInterviewEvent;
           if (evt.type === 'stage') {
+            setActiveStage(evt.stage);
             setStageMessage(evt.message);
           } else if (evt.type === 'turn_evaluated') {
             setLiveEvaluations((prev) => ({ ...prev, [evt.turnIndex]: evt.evaluation }));
+            setScoreToast({ turnIndex: evt.turnIndex, evaluation: evt.evaluation });
+            if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = window.setTimeout(() => {
+              setScoreToast(null);
+            }, 4_500);
           } else if (evt.type === 'turn_chunk') {
             setStreamingTurnIndex(evt.turnIndex);
             setStreamingText((prev) => prev + evt.delta);
@@ -311,6 +372,7 @@ export function InterviewWorkspace({
             setCodePatch('');
             setShowPatchEditor(false);
             setStageMessage('');
+            setActiveStage(null);
             setStreamingText('');
             setStreamingTurnIndex(null);
             setSelectedTurnIndex(evt.session.currentTurn);
@@ -326,6 +388,7 @@ export function InterviewWorkspace({
             setCodePatch('');
             setShowPatchEditor(false);
             setStageMessage('');
+            setActiveStage(null);
             setStreamingText('');
             setStreamingTurnIndex(null);
             onSessionUpdate(evt.session);
@@ -438,7 +501,74 @@ export function InterviewWorkspace({
         </div>
       </div>
 
-      <div className="surface-card flex rounded-xl p-1 font-mono text-xs lg:hidden">
+      <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3">
+        <div className="flex min-w-[200px] flex-1 items-center gap-3">
+          <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
+            <div
+              className="h-full rounded-full bg-emerald-400 transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]"
+              style={{
+                width: `${Math.max(8, Math.min(100, Math.round((session.currentTurn / session.maxTurns) * 100)))}%`,
+              }}
+            />
+          </div>
+          <span className="tabular-nums-text shrink-0 font-mono text-[11px] text-slate-400">
+            {answeredCount}/{session.maxTurns} 已答
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 text-slate-300">
+            <Sparkles className="h-3 w-3 text-emerald-400" />
+            均分{' '}
+            <strong className="tabular-nums-text text-emerald-300">
+              {avgRubricScore !== null ? `${avgRubricScore}` : '--'}
+            </strong>
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
+              highScoreStreak >= 1
+                ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                : 'border-white/[0.08] bg-white/[0.03] text-slate-400'
+            }`}
+          >
+            <Flame className={`h-3 w-3 ${highScoreStreak >= 1 ? 'text-amber-400' : 'text-slate-500'}`} />
+            连击 <strong className="tabular-nums-text">{highScoreStreak}</strong>
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
+              solvedCount >= 1
+                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                : 'border-white/[0.08] bg-white/[0.03] text-slate-400'
+            }`}
+          >
+            <Trophy className={`h-3 w-3 ${solvedCount >= 1 ? 'text-emerald-400' : 'text-slate-500'}`} />
+            实战通过 <strong className="tabular-nums-text">{solvedCount}</strong>
+          </span>
+        </div>
+      </div>
+
+      {scoreToast && (
+        <div
+          role="status"
+          className="animate-spring-in flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 font-mono text-xs text-emerald-100 shadow-[0_12px_32px_-12px_rgba(16,185,129,0.45)]"
+        >
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+            第 {scoreToast.turnIndex} 轮评分完成：
+            {scoreToast.evaluation.rubric && (
+              <strong className="tabular-nums-text text-emerald-300">
+                {scoreToast.evaluation.rubric.totalScore}/100
+              </strong>
+            )}
+            <span className="text-slate-300">深度 {scoreToast.evaluation.depthScore}/5</span>
+          </span>
+          <span className="rounded-full border border-white/[0.1] bg-[#090b0f]/70 px-2.5 py-0.5 text-[11px] text-slate-200">
+            {scoreToast.evaluation.action === 'follow_up' ? '触发连环深挖' : '切入下一维度'}
+          </span>
+        </div>
+      )}
+
+      <div className="surface-card flex rounded-xl p-1 font-mono text-[11px] lg:hidden">
         <button
           type="button"
           onClick={() => setMobileTab('chat')}
@@ -446,16 +576,31 @@ export function InterviewWorkspace({
             mobileTab === 'chat' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
           }`}
         >
-          面试对话 ({session.currentTurn}/{session.maxTurns})
+          面试 ({session.currentTurn}/{session.maxTurns})
         </button>
         <button
           type="button"
-          onClick={() => setMobileTab('code')}
+          onClick={() => {
+            setMobileTab('code');
+            setRightTab('evidence');
+          }}
           className={`flex-1 rounded-lg py-2 font-medium transition ${
             mobileTab === 'code' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
           }`}
         >
-          精准代码证据
+          代码证据
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMobileTab('challenge');
+            setRightTab('challenge');
+          }}
+          className={`flex-1 rounded-lg py-2 font-medium transition ${
+            mobileTab === 'challenge' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+          }`}
+        >
+          代码实战
         </button>
       </div>
 
@@ -626,14 +771,48 @@ export function InterviewWorkspace({
             })}
 
             {isStreaming && stageMessage && (
-              <div className="flex items-center justify-between gap-2 rounded border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 font-mono text-xs text-sky-200">
-                <div className="flex items-center gap-2">
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
-                  <span>{stageMessage}</span>
+              <div className="space-y-2.5 rounded-xl border border-emerald-500/25 bg-[#090b0f]/95 p-3.5 font-mono text-xs">
+                <div className="flex items-center justify-between gap-2 text-emerald-200">
+                  <div className="flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
+                    <span>{stageMessage}</span>
+                  </div>
+                  <span className="tabular-nums-text shrink-0 text-[11px] text-emerald-300/90">
+                    {elapsedSeconds}s
+                  </span>
                 </div>
-                <span className="shrink-0 text-[11px] text-sky-300/90">
-                  已耗时 {elapsedSeconds}s
-                </span>
+                <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                  {[
+                    { key: 'eval', label: '① 评估回答', done: activeStage !== 'evaluating_answer' && activeStage !== null, active: activeStage === 'evaluating_answer' },
+                    { key: 'verify', label: '② 校验证据', done: activeStage === 'generating_question' || activeStage === 'generating_report', active: activeStage === 'selecting_evidence' || activeStage === 'verifying_evidence' },
+                    { key: 'gen', label: '③ 生成追问', done: false, active: activeStage === 'generating_question' || activeStage === 'generating_report' },
+                  ].map((step) => (
+                    <div
+                      key={step.key}
+                      className={`rounded-md border px-2 py-1 text-center transition ${
+                        step.done
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                          : step.active
+                            ? 'border-sky-400/45 bg-sky-500/15 text-sky-200'
+                            : 'border-white/[0.06] bg-white/[0.02] text-slate-500'
+                      }`}
+                    >
+                      {step.done ? '✓ ' : ''}
+                      {step.label}
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRightTab('challenge');
+                    setMobileTab('challenge');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-sans text-[11px] text-emerald-200 transition hover:bg-emerald-500/20"
+                >
+                  <Zap className="h-3 w-3 text-emerald-400" />
+                  等待时先练一道代码实战 →
+                </button>
               </div>
             )}
 
@@ -928,21 +1107,92 @@ export function InterviewWorkspace({
         </div>
 
         <aside
-          className={`flex-col gap-4 lg:col-span-5 lg:flex ${
-            mobileTab === 'code' ? 'flex' : 'hidden'
+          className={`flex-col gap-3 lg:col-span-5 lg:flex ${
+            mobileTab === 'code' || mobileTab === 'challenge' ? 'flex' : 'hidden'
           }`}
         >
-          {inspectedTurn && (
-            <CodeEvidencePanel
-              turn={inspectedTurn}
-              indexedFile={inspectedFile}
-              importHub={session.repoAnalysis.importHubs?.find(
-                (h) => h.path === inspectedTurn.evidence.filePath,
+          <div className="surface-card flex rounded-xl p-1 font-mono text-[11px]">
+            <button
+              type="button"
+              onClick={() => setRightTab('evidence')}
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+                rightTab === 'evidence'
+                  ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              代码证据
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab('challenge')}
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+                rightTab === 'challenge'
+                  ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Zap className="h-3.5 w-3.5" />
+              代码实战 (可运行)
+              {inspectedTurn && solvedTurns[inspectedTurn.turnIndex] && (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
               )}
-              onCiteLine={handleCiteLine}
-              onOpenPatchEditor={handleOpenPatchEditor}
-            />
-          )}
+            </button>
+          </div>
+
+          {inspectedTurn &&
+            (rightTab === 'evidence' ? (
+              <CodeEvidencePanel
+                turn={inspectedTurn}
+                indexedFile={inspectedFile}
+                importHub={session.repoAnalysis.importHubs?.find(
+                  (h) => h.path === inspectedTurn.evidence.filePath,
+                )}
+                onCiteLine={handleCiteLine}
+                onOpenPatchEditor={handleOpenPatchEditor}
+              />
+            ) : (
+              <CodeChallengePanel
+                apiBaseUrl={apiBaseUrl}
+                sessionId={session.id}
+                turn={inspectedTurn}
+                cachedChallenge={challengesByTurn[inspectedTurn.turnIndex]}
+                onChallengeLoaded={(turnIdx, loaded) =>
+                  setChallengesByTurn((prev) => ({ ...prev, [turnIdx]: loaded }))
+                }
+                onSolved={(turnIdx) =>
+                  setSolvedTurns((prev) => ({ ...prev, [turnIdx]: true }))
+                }
+                onInjectSolution={(injectedCode, summary) => {
+                  setShowPatchEditor(true);
+                  setCodePatch(injectedCode);
+                  const challengePrefix = summary.split('（')[0]?.split('：')[0] ?? summary;
+                  const mergeSummary = (prev: string) => {
+                    const trimmed = prev.trim();
+                    if (!trimmed) return summary;
+                    const lines = trimmed.split('\n');
+                    const existingIdx = lines.findIndex((line) =>
+                      line.startsWith(challengePrefix),
+                    );
+                    if (existingIdx !== -1) {
+                      lines[existingIdx] = summary;
+                      return lines.join('\n');
+                    }
+                    return `${trimmed}\n${summary}`;
+                  };
+                  if (answerMode === 'structured') {
+                    setStructuredFields((prev) => ({
+                      ...prev,
+                      core: mergeSummary(prev.core),
+                    }));
+                  } else {
+                    setAnswer(mergeSummary);
+                  }
+                  setMobileTab('chat');
+                }}
+              />
+            ))}
         </aside>
       </div>
     </div>

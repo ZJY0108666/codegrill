@@ -90,6 +90,25 @@ export const ImportHubSchema = z.object({
 });
 export type ImportHub = z.infer<typeof ImportHubSchema>;
 
+export const TechStackCategorySchema = z.enum([
+  'frontend',
+  'backend',
+  'database',
+  'cache_queue',
+  'systems',
+  'protocol_security',
+]);
+export type TechStackCategory = z.infer<typeof TechStackCategorySchema>;
+
+export const TechStackFingerprintSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  category: TechStackCategorySchema,
+  evidenceSource: z.string().trim().min(1),
+  confidence: z.number().min(0).max(1),
+});
+export type TechStackFingerprint = z.infer<typeof TechStackFingerprintSchema>;
+
 export const AnalyzeRepoRequestSchema = z.object({
   repoUrl: PublicGitHubUrlSchema,
   jdText: z
@@ -116,6 +135,7 @@ export const RepoAnalysisResultSchema = z.object({
   readmeExcerpt: z.string(),
   indexedFiles: z.array(IndexedFileSchema),
   importHubs: z.array(ImportHubSchema).optional().default([]),
+  techStackFingerprints: z.array(TechStackFingerprintSchema).optional(),
   repoMap: z.string(),
   estimatedRepoMapTokens: z.number().int().nonnegative(),
   isPrivateRepo: z.boolean().optional().default(false),

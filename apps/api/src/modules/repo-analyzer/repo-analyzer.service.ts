@@ -15,6 +15,10 @@ import { GitHubClientService } from './github-client.service';
 import { buildImportGraph } from './import-graph';
 import { RepoAnalyzerError } from './repo-analyzer.errors';
 import { RepoCacheService } from './repo-cache.service';
+import {
+  extractTechStackFingerprints,
+  type RawManifestFile,
+} from './tech-stack-extractor';
 
 export interface AnalyzeProgressEvent {
   stage: InterviewJobStage;
@@ -130,6 +134,7 @@ export class RepoAnalyzerService {
         return {
           ...cached,
           importHubs: cached.importHubs ?? [],
+          techStackFingerprints: cached.techStackFingerprints ?? [],
           isPrivateRepo: cached.isPrivateRepo ?? false,
           cached: true,
         };
@@ -196,7 +201,8 @@ export class RepoAnalyzerService {
         return {
           path: entry.path,
           summary: summarizeManifest(entry.path, text),
-        } satisfies ManifestSummary;
+          rawContent: text,
+        };
       }),
       mapWithConcurrency(selectedFiles, FETCH_CONCURRENCY, async (file) => {
         const text = await this.githubClient
@@ -224,9 +230,17 @@ export class RepoAnalyzerService {
         : Promise.resolve({} as Record<string, number>),
     ]);
 
-    const validManifests: ManifestSummary[] = manifests.filter(
+    const fetchedManifests = manifests.filter(
       (item): item is NonNullable<typeof item> => item !== null,
     );
+    const validManifests: ManifestSummary[] = fetchedManifests.map(({ path, summary }) => ({
+      path,
+      summary,
+    }));
+    const rawManifests: RawManifestFile[] = fetchedManifests.map(({ path, rawContent }) => ({
+      path,
+      content: rawContent,
+    }));
     const rawIndexedFiles: IndexedFile[] = indexedFileCandidates.filter(
       (item): item is NonNullable<typeof item> => item !== null,
     );
@@ -274,6 +288,11 @@ export class RepoAnalyzerService {
       })
       .sort((a, b) => b.score - a.score);
 
+    const techStackFingerprints = extractTechStackFingerprints({
+      manifests: rawManifests,
+      indexedFiles,
+    });
+
     const totalSymbols = indexedFiles.reduce((sum, f) => sum + f.symbols.length, 0);
     const readmeExcerpt = (readmeContent ?? '').trim().slice(0, 800);
 
@@ -307,6 +326,7 @@ export class RepoAnalyzerService {
       readmeExcerpt,
       indexedFiles,
       importHubs: importGraph.hubs.slice(0, 5),
+      techStackFingerprints,
       repoMap,
       estimatedRepoMapTokens: estimatedTokens,
       isPrivateRepo: metadata.isPrivate,

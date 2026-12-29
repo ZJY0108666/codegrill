@@ -10,6 +10,46 @@ export type InterviewStrictness = z.infer<typeof InterviewStrictnessSchema>;
 export const InterviewRoundsSchema = z.union([z.literal(4), z.literal(6), z.literal(8)]);
 export type InterviewRounds = z.infer<typeof InterviewRoundsSchema>;
 
+export const SenioritySchema = z.enum(['intern', 'junior', 'senior']);
+export type Seniority = z.infer<typeof SenioritySchema>;
+
+export const CompanyStyleSchema = z.enum([
+  'general',
+  'bytedance',
+  'ali_meituan',
+  'tencent',
+  'faang_en',
+]);
+export type CompanyStyle = z.infer<typeof CompanyStyleSchema>;
+
+export const InterviewModeSchema = z.enum(['practice', 'realistic']);
+export type InterviewMode = z.infer<typeof InterviewModeSchema>;
+
+export const HotspotStackIdSchema = z.enum([
+  'react_nextjs',
+  'ts_node_nestjs',
+  'redis',
+  'sql_prisma',
+  'go_gin',
+  'python_fastapi',
+  'rust_tokio',
+  'java_spring',
+  'http_sse_security',
+]);
+export type HotspotStackId = z.infer<typeof HotspotStackIdSchema>;
+
+export const HotspotItemSchema = z.object({
+  id: z.string().trim().min(1),
+  stack: HotspotStackIdSchema,
+  seniority: SenioritySchema,
+  companyTags: z.array(CompanyStyleSchema).min(1),
+  title: z.string().trim().min(2),
+  probeAngle: z.string().trim().min(10),
+  commonPitfalls: z.array(z.string().trim().min(4)).min(2).max(4),
+  bonusPoints: z.array(z.string().trim().min(4)).min(2).max(4),
+});
+export type HotspotItem = z.infer<typeof HotspotItemSchema>;
+
 export const DEFAULT_INTERVIEW_TURNS = 6;
 export const MAX_INTERVIEW_TURNS = 8;
 

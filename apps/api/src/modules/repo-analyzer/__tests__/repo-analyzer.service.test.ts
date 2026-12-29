@@ -54,6 +54,9 @@ describe('RepoAnalyzerService', () => {
     expect(first.indexedFiles[0]?.symbols[0]?.name).toBe('getCache');
     expect(first.estimatedRepoMapTokens).toBeGreaterThan(0);
     expect(first.estimatedRepoMapTokens).toBeLessThanOrEqual(4_000);
+    const fpIds = (first.techStackFingerprints ?? []).map((f) => f.id);
+    expect(fpIds).toContain('react');
+    expect(fpIds).toContain('typescript_node');
 
     const fileCallsAfterFirst = vi.mocked(github.getFileContent).mock.calls.length;
     expect(fileCallsAfterFirst).toBe(4); // README + package.json + cache.ts + penalized cache.test.ts

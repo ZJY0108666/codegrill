@@ -393,6 +393,144 @@
 
 ---
 
+### 阶段三：P2 — 真实大厂面试与高频考点引擎（面向个人求职者做到极致）
+
+> **启动前置条件**：等 P0 / P1 按顺序全部验收完成后再逐个施工。本阶段严格延续“面向单个求职者、零 B 端多租户与企业后台负担”的设计底线，目标是让模拟面试体感无限逼近“真实大厂资深面试官一对一深挖”。
+
+#### P2 向后兼容契约总表（零破坏老会话、`/demo` 与 `/share/[id]`）
+
+所有新增 Schema 字段必须在 `@codegrill/shared` 中声明为 `.optional()` 或附带 `.default(...)`，保证历史 PostgreSQL `stateJson`、内存会话、`/demo` 与 `/share/[id]` 无需数据迁移即可正常读取与渲染：
+
+| 所属 Schema（`packages/shared`） | 新增字段 | 默认值 / 可选性 | 兼容行为 |
+|---|---|---|---|
+| `RepoAnalysisResultSchema` | `techStackFingerprints` | `.optional().default([])` | 旧分析结果视为空数组，不阻塞出题 |
+| `CreateInterviewRequestSchema` / `InterviewSessionStateSchema` | `companyStyle` | `.optional().default('general')` | 老会话默认按通用技术面渲染 |
+| `CreateInterviewRequestSchema` / `InterviewSessionStateSchema` | `seniority` | `.optional().default('junior')` | 老会话默认按 1–3 年标准校准 |
+| `CreateInterviewRequestSchema` / `InterviewSessionStateSchema` | `interviewMode` | `.optional().default('practice')` | 老会话保留即时提示与评分反馈 |
+| `InterviewSessionStateSchema` | `introPitch` | `.optional()` | 未填写时跳过第 0 轮，直入第 1 轮 |
+| `InterviewSessionStateSchema` | `matchedHotspots` | `.optional().default([])` | 老会话不展示未生成的考点图谱 |
+| `InterviewBlueprintItemSchema` | `hotspotId` / `roundKind` | `.optional()` | 老蓝图按原有 `dimension` 正常展示 |
+| `InterviewTurnRecordSchema` | `durationSec` / `interviewerReaction` | `.optional()` | 老轮次不展示计时与口语承接句 |
+| `DiagnosticReportSchema` | `hotspotCoverage` / `seniorityBenchmark` | `.optional()` | `/demo` 与旧 `/share/[id]` 自动隐藏空区块 |
+
+---
+
+#### Task P2-1：技术栈指纹提取 + 大厂高频考点库（Hotspot Bank）
+- **推荐 Commit**：`feat(shared,api): add tech stack fingerprint extractor and hotspot question bank`
+- **预计耗时**：4 ~ 5 小时
+- **涉及文件**：
+  - `packages/shared/src/schemas/repo-analysis.ts`（新增 `TechStackFingerprintSchema`：`id`、`name`、`category`、`evidenceSource`、`confidence`；在 `RepoAnalysisResultSchema` 新增可选 `techStackFingerprints`）
+  - `packages/shared/src/schemas/interview.ts`（新增 `SenioritySchema`、`CompanyStyleSchema`、`HotspotItemSchema`）
+  - `apps/api/src/modules/repo-analyzer/tech-stack-extractor.ts`（**新增**：纯静态识别器，从 `package.json`、`go.mod`、`requirements.txt`/`pyproject.toml`、`pom.xml`/`build.gradle`、`Cargo.toml` 及核心 import 中提取结构化技术栈指纹）
+  - `apps/api/src/modules/repo-analyzer/repo-analyzer.service.ts`（接入 `extractTechStackFingerprints()`，与 `manifestFiles` / `indexedFiles` 同步产出指纹，不增加额外 GitHub API 请求）
+  - `apps/api/src/modules/interview/hotspot-bank.ts`（**新增**：大厂高频考点库与离线匹配器 `matchHotspots()`）
+  - `apps/api/src/modules/repo-analyzer/__tests__/tech-stack-extractor.test.ts`（**新增**）
+  - `apps/api/src/modules/interview/__tests__/hotspot-bank.test.ts`（**新增**）
+- **数据结构改动**：
+  - `HotspotItem` 每条考点固定包含 8 个字段：`id`、`stack`、`seniority`（`'intern' | 'junior' | 'senior'`）、`companyTags`（`'general' | 'bytedance' | 'ali_meituan' | 'tencent' | 'faang_en'` 数组）、`title`、`probeAngle`（结合真实源码的切入问法）、`commonPitfalls`（常见答偏点）、`bonusPoints`（高分加分点）。
+  - 首批覆盖 9 大主流栈：`React / Next.js`、`TS / Node / NestJS`、`Redis`、`PostgreSQL / MySQL / Prisma`、`Go 并发 / Gin`、`Python Asyncio / FastAPI`、`Rust 所有权 / Tokio`、`Java / Spring`、`HTTP / SSE / 安全`。
+- **具体实现细节**：
+  1. `tech-stack-extractor.ts` 解析各清单依赖名与 `indexedFiles` import 语句，输出去重后的 `techStackFingerprints`（附来源文件证据如 `manifest:package.json` 或 `import:src/app.module.ts`），零网络调用、纯离线可测。
+  2. `hotspot-bank.ts` 实现确定性打分匹配器：综合 **仓库指纹命中权重 + JD 关键词重合度 + `seniority` 职级匹配 + `companyStyle` 标签加权**，产出本场 Top 6~8 条去重高频考点，覆盖主流前后端与底层栈。
+  3. 对无清单文件或冷门栈的仓库，自动回退到通用 `HTTP / SSE / 安全` 与并发/边界基线考点，保证零空列表。
+- **验证命令与验收标准**：
+  - 命令：`pnpm --filter @codegrill/shared build && pnpm --filter @codegrill/api test && pnpm verify`
+  - 验收：离线单测覆盖 TS/Next/Nest、Go/Gin、Python/FastAPI、Rust/Tokio、Java/Spring 5 类清单指纹提取与 `matchHotspots()` 职级/风格排序；`RepoAnalysisResult` 兼容不含 `techStackFingerprints` 的旧数据。
+
+---
+
+#### Task P2-2：大厂风格预设 + 职级校准 + 蓝图与追问引擎升级
+- **推荐 Commit**：`feat(shared,api,web): add company style presets, seniority calibration, and hotspot-driven blueprint`
+- **预计耗时**：4 ~ 5 小时
+- **涉及文件**：
+  - `packages/shared/src/schemas/interview.ts`（`CreateInterviewRequestSchema` 新增带默认值的 `companyStyle`、`seniority`、`interviewMode`）
+  - `packages/shared/src/schemas/session.ts`（`InterviewSessionStateSchema` 新增 `companyStyle`、`seniority`、`interviewMode`、`matchedHotspots`；`InterviewBlueprintItemSchema` 新增可选 `hotspotId`、`roundKind?: 'standard' | 'stress_test' | 'retrospective'`）
+  - `apps/api/src/modules/interview/blueprint-planner.ts`（重构蓝图规划：考点绑定真实代码切片、倒数第二轮强制 `stress_test`、最后一轮强制 `retrospective`）
+  - `apps/api/src/modules/interview/prompt-builder.ts`（注入大厂风格人格、职级深度/Rubric 校准、`hotspot` 切入问法与 `faang_en` 全英文结构化面约束）
+  - `apps/api/src/modules/interview/interview.service.ts`、`apps/api/src/modules/interview/llm-client.service.ts`（透传新字段并完善 Mock 分支对 `companyStyle` / `seniority` / `faang_en` 的支持）
+  - `apps/web/src/app/page.tsx`、`apps/web/src/lib/labels.ts`（在首页折叠区「面试偏好（可选）」内收纳 3 个轻量控件，**保持 P0-2 极简首屏不膨胀**）
+  - `apps/api/src/modules/interview/__tests__/blueprint-planner.test.ts`、`apps/api/src/modules/interview/__tests__/prompt-builder.test.ts`
+- **数据结构改动**：
+  - `companyStyle`: `'general' | 'bytedance' | 'ali_meituan' | 'tencent' | 'faang_en'`（默认 `'general'`）— 分别对应：通用技术面、字节底层原理深挖、阿里/美团高并发与稳定性、腾讯基础功与系统设计、海外大厂全英文结构化面。
+  - `seniority`: `'intern' | 'junior' | 'senior'`（默认 `'junior'`）— 分别对应：实习/校招、1–3 年、3–5 年资深，动态校准追问深度与 Rubric 扣分权重。
+  - `interviewMode`: `'practice' | 'realistic'`（默认 `'practice'`）— 练习模式 vs 真实沉浸模式。
+- **具体实现细节**：
+  1. `blueprint-planner.ts` 将 `matchHotspots()` 命中的高频考点与候选核心文件/函数符号按关键词和风险标签配对绑定，写入 `blueprintItem.hotspotId`。
+  2. 强制终局压测与复盘：当 `maxTurns >= 4` 时，**倒数第二轮**（`maxTurns - 1`）固定为 `roundKind: 'stress_test'`（围绕候选人刚讲过的核心模块做 **极端故障 / 10 倍流量推演**）；**最后一轮**（`maxTurns`）固定为 `roundKind: 'retrospective'`（融入 **项目踩坑复盘与重构演进**）。
+  3. `prompt-builder.ts` 将 `hotspot.probeAngle`、`commonPitfalls`、`bonusPoints` 注入当前轮 Prompt，做到“盯着真实源码考大厂高频点”；当 `companyStyle === 'faang_en'` 时，强制全程使用专业英文提问与评估，聚焦 Clarify / Trade-off / 可测性与英文 STAR 改写。
+- **验证命令与验收标准**：
+  - 命令：`pnpm --filter @codegrill/shared build && pnpm --filter @codegrill/api test && pnpm verify && pnpm build`
+  - 验收：单测验证 4/6/8 轮蓝图均包含倒数第二轮 `stress_test` 与最后一轮 `retrospective`；`faang_en` 风格 Prompt 输出英文要求与结构化维度指令；首页默认收起高阶偏好，首屏仍一屏清爽容纳。
+
+---
+
+#### Task P2-3：真实面试节奏引擎（第 0 轮项目自述 + 自然口吻承接 + 真实沉浸模式）
+- **推荐 Commit**：`feat(shared,api,web): add optional round-0 intro pitch, natural transitions, and realistic mode`
+- **预计耗时**：4 ~ 5 小时
+- **涉及文件**：
+  - `packages/shared/src/schemas/session.ts`（`InterviewSessionStateSchema` 新增可选 `introPitch?: string`；`InterviewTurnRecordSchema` 新增可选 `interviewerReaction?: string`；`SubmitIntroPitchRequestSchema`；`CreateInterviewRequestSchema` 可选 `introPitch`）
+  - `apps/api/src/modules/interview/prompt-builder.ts`（第 1 轮注入 `introPitch`；`realistic` 模式下强约束“先用 1 句自然口语化面试官反应承接上一轮回答的具体细节或漏洞，再抛出下一个问题”）
+  - `apps/api/src/modules/interview/interview.service.ts`、`apps/api/src/modules/interview/interview.controller.ts`（支持可选 `POST /api/interviews/:id/intro` 保存自述并无缝衔接首轮提问）
+  - `apps/web/src/components/InterviewWorkspace.tsx`（第 0 轮开场自述卡：30–60 秒指引 + 项目痛点/负责模块输入 + 一键跳过；`realistic` 模式下**隐藏**每轮 `depthScore`、Rubric 明细、得分 Toast 与参考答案提示，全部留到报告页统一揭晓）
+  - `apps/api/src/modules/interview/__tests__/interview.service.test.ts`、`apps/api/src/modules/interview/__tests__/prompt-builder.test.ts`
+- **数据结构改动**：
+  - `introPitch?: string`（上限 1,000 字，记录第 0 轮开场自述）；
+  - `interviewerReaction?: string`（与两段式流式协议兼容：纯文本阶段自然输出 1 句口语化承接，不破坏分隔符拆分）。
+- **具体实现细节**：
+  1. 新建会话后（若未在配置页预填 `introPitch`），工作台提供轻量的可选**第 0 轮「30–60 秒项目开场自述」**（引导用户说出“解决什么痛点 + 个人负责哪块核心模块”），点击「跳过，直接开问」立即进入第 1 轮；提交后后端将自述写入 `session.introPitch` 并注入第 1 轮 Prompt，让面试官顺着用户口述自然切入真实源码，消除一上来生硬甩代码的机械感。
+  2. 在 `interviewMode === 'realistic'` 下：
+     - 服务端 SSE 照常计算并落库每轮 `evaluation`（供报告页汇总），但前端**屏蔽**过程 `scoreToast`、`depthScore`、Rubric 柱条、即时复盘气泡与参考提示；
+     - Prompt 明确要求面试官在追问/切题前先给 **1 句自然、简短、口语化的反应**（如抓住候选人漏掉的锁/超时或认可其取舍），再进入下一问。
+- **验证命令与验收标准**：
+  - 命令：`pnpm --filter @codegrill/shared build && pnpm --filter @codegrill/api test && pnpm verify && pnpm build`
+  - 验收：单测验证 `introPitch` 正确注入第 1 轮 Prompt；`realistic` 模式下面试过程中 DOM 不渲染分数、Rubric 明细与参考提示，但最终诊断报告完整揭晓全部评分；跳过第 0 轮可无阻塞直接答题。
+
+---
+
+#### Task P2-4：沉浸式面试工作台（参考计时器 + 面试官语音播报 TTS）
+- **推荐 Commit**：`feat(shared,api,web): add soft turn timer with duration tracking and browser TTS playback`
+- **预计耗时**：3 ~ 4 小时
+- **涉及文件**：
+  - `packages/shared/src/schemas/session.ts`（`SubmitAnswerRequestSchema` 与 `InterviewTurnRecordSchema` 新增可选 `durationSec?: number`）
+  - `apps/api/src/modules/interview/interview.service.ts`（接收并持久化每轮 `durationSec`，仅接受 `0–3600` 合法非负整数）
+  - `apps/web/src/lib/speech-tts.ts`（**新增**：基于浏览器 `window.speechSynthesis` 的零成本 TTS 封装，自动识别中英文语种、安全打断、不支持环境静默降级）
+  - `apps/web/src/components/InterviewWorkspace.tsx`（单轮克制参考计时器 + 面试官语音播报开关/静音/重播；明确区分 `practice` 与 `realistic` 界面密度）
+  - `apps/web/src/__tests__/speech-tts.test.ts`（**新增**：Mock `speechSynthesis` 测试中英文语种选择、打断与不可用降级）
+- **数据结构改动**：
+  - `durationSec?: number`（单轮思考+作答秒数，用于 P2-5 报告页节奏复盘，缺省为 `undefined`）。
+- **具体实现细节**：
+  1. **克制参考计时器**：在工作栏轻量展示本轮用时（如 `01:42`）；达到 3 分钟（180s）时仅将数字柔和切换为琥珀色并提示「建议收束结论」，**绝不强制中断或踢出**；提交本轮时随请求上报 `durationSec`。
+  2. **零成本面试官语音播报（TTS）**：新增 `speech-tts.ts` 调用 `window.speechSynthesis`（零后端成本、零 API Key），根据文本语种特征与 `companyStyle` 自动匹配 `zh-CN` / `en-US` 语音；新问题流式落定（`turn_ready`）且播报开关开启时自动朗读，提供随时静音 / 重播按钮，且**用户点击麦克风口述或提交回答时自动 `cancel()` 打断播报**，与修复后的语音输入形成“戴耳机免打字对话面试”闭环。
+  3. **双模式 UI 边界**：`practice` 模式保留阶梯式 Hint、实时答案信号芯片（代码引用/边界/取舍）与即时复盘；`realistic` 模式隐藏提示按钮、信号芯片、连击与即时评分，呈现极简沉浸对话体验。
+- **验证命令与验收标准**：
+  - 命令：`pnpm --filter @codegrill/shared build && pnpm --filter @codegrill/web test && pnpm verify && pnpm build`
+  - 验收：单测覆盖 TTS 语种判定（`faang_en` / 英文问题 → `en-US`，中文 → `zh-CN`）、安全取消与无 `speechSynthesis` 环境兜底；浏览器实测计时器满 3 分钟仅温和提醒不打断；开启播报后点麦克风会立即打断朗读。
+
+---
+
+#### Task P2-5：诊断报告升级（大厂高频考点命中图谱 + 职级对标 + A4 打印兼容）
+- **推荐 Commit**：`feat(shared,api,web): add hotspot coverage map and seniority benchmark to report and print layout`
+- **预计耗时**：4 ~ 5 小时
+- **涉及文件**：
+  - `packages/shared/src/schemas/interview.ts`（`DiagnosticReportSchema` 新增可选 `hotspotCoverage` 与 `seniorityBenchmark`）
+  - `apps/api/src/modules/interview/prompt-builder.ts`（报告 Prompt 增补考点掌握度与职级对标输出；`formatReportMarkdown` 同步导出新章节）
+  - `apps/api/src/modules/interview/interview.service.ts`、`apps/api/src/modules/interview/llm-client.service.ts`（解析并校验考点覆盖与职级点评，确保 Mock 模式也能产出结构化示例数据）
+  - `apps/web/src/components/DiagnosticReportView.tsx`（新增「大厂高频考点覆盖图谱」与「职级对标与表达节奏点评」区块，同步适配 `@media print` 浅色 A4 排版与 PDF 分页防截断）
+  - `apps/web/src/lib/demo-report.ts`（保持现有 `/demo` 不报错，可按需补示例数据验证新区块）
+  - `apps/api/src/modules/interview/__tests__/prompt-builder.test.ts`、`apps/api/src/modules/interview/__tests__/interview.service.test.ts`
+- **数据结构改动**：
+  - `hotspotCoverage?: Array<{ hotspotId: string; title: string; status: 'mastered' | 'partial' | 'missed'; evidenceFilePath?: string; gapAndTip: string }>`
+  - `seniorityBenchmark?: { targetSeniority: 'intern' | 'junior' | 'senior'; companyStyle: string; verdict: 'strong_hire' | 'hire' | 'borderline' | 'no_hire'; paceComment: string; avgTurnDurationSec?: number; nextActionSummary: string }`
+- **具体实现细节**：
+  1. **大厂高频考点覆盖图谱**：可视化列出本场命中的真实高频考点，按 `mastered`（已掌握）/ `partial`（部分覆盖）/ `missed`（盲区未答出）着色，关联对应真实源码文件路径与针对性补齐建议。
+  2. **职级对标与表达节奏点评**：结合目标 `seniority`、`companyStyle`、各轮深度得分曲线与 `durationSec` 平均耗时，输出客观录用参考档位（`strong_hire / hire / borderline / no_hire`）、表达节奏诊断（如“回答偏长但核心结论滞后”或“过快跳答缺少边界”）与下一步刷题行动建议。
+  3. **向后兼容与打印排版**：旧报告或不含新字段的 `/share/[id]` 优雅跳过新区块、零运行时报错；新区块统一包裹 `.report-card` 并使用语义 CSS Variables，确保 `@media print` 浅色 A4 导出完整清晰、不截断卡片。
+- **验证命令与验收标准**：
+  - 命令：`pnpm --filter @codegrill/shared build && pnpm --filter @codegrill/api test && pnpm verify && pnpm build`
+  - 验收：新完成会话的报告页、导出的 `.md` 与 A4 打印预览均完整展示高频考点覆盖图谱与职级/节奏点评；无新字段的历史会话及只读分享页 `/share/[id]` 正常渲染零报错。
+
+---
+
 ## 四、 轻量技术选型结论（质感 vs 个人可维护性取舍）
 
 所有选型严格遵循 **“单台低配云服务器（2C4G Docker Compose）零额外运维、零服务端执行仓库代码、前端首屏包体克制”** 三项前提：
@@ -405,6 +543,8 @@
 | **PDF 诊断报告导出** | **前端专属 `@media print` 浅色 A4 出版样式 + `window.print()`** | 放弃服务端 `Puppeteer / Playwright`（单实例吃掉 300~500MB 内存，极易打爆 2C4G 单机）；放弃 `html2pdf.js`（Canvas 截图模糊、文字无法选中复制、分页截断文字） | **零依赖零开销**：无新 npm 包、服务端零负担、导出 PDF 为矢量高清可检索文本 |
 | **非 JS 仓库实战** | **双模分流：JS/TS 走现有浏览器 Web Worker 沙箱；Python/Go/Rust/Java 走「真实源码改写 + AI 逐行 Review」** | 放弃服务端 Docker/Judge0 判题（违背 `AGENTS.md` 严禁执行外部代码底线且运维极重）；放弃浏览器 WASM 运行时如 `Pyodide`（仅 Python 就 15~30MB 下载，且无法覆盖 Go/Java/Rust） | **极低**：复用现有 `fast` 模型与 CodeMirror 6，单次 Review 成本可忽略，且题面直接锚定求职者自己项目的真实代码 |
 | **流式追问体验** | **OpenAI 兼容 `stream: true` + “纯文本问题 + 分隔符 + 元数据 JSON”两段式流式协议** | 放弃依赖 LLM 保持 JSON 键序的流式解析（容易因乱序或转义截断翻车）；放弃拆成两次独立 LLM 串行调用（多 1 次完整 RTT 与提示词重复计费）；放弃假流式 `splitIntoChunks` | **稳健更快**：单次调用同时实现零反转义纯文本实时吐字与流结束后的严格证据校验/原子兜底，断线 `AbortSignal` 还能省掉无效 Token |
+| **大厂高频考点库与指纹识别** | **纯静态清单/Import 提取 + 仓库内 TS 结构化规则库（`hotspot-bank.ts`）+ 确定性匹配** | 放弃向量数据库 / 外部题库 SaaS / 在线爬虫（引入额外运维依赖、RAG 幻觉与版权/稳定性风险） | **零额外基础设施**：离线毫秒级匹配，可单测、可审计、随 git 版本化持续扩充考点 |
+| **面试官语音播报（TTS）** | **浏览器原生 `window.speechSynthesis`（自动中英文切换 + 随时静音/打断）** | 放弃付费云端 TTS（如 OpenAI TTS / ElevenLabs / Edge 非官方接口，增加 API 成本、首音延迟与流式音频运维负担） | **零成本零延迟**：无新依赖与服务端开销，和 Web Speech 语音输入闭环配对 |
 
 ---
 
@@ -423,6 +563,12 @@ P0-1 (设计 Token 与视觉去噪)
   → P1-3 (非 JS 仓库源码改写 + AI 逐行 Review)
   → P1-1 (私有仓库只读 PAT 用完即焚接入)                    ← 实施前确认范围边界修订
   ══ P1 里程碑：个人求职者完整闭环无断点 ══
+  → P2-1 (技术栈指纹提取 + 大厂高频考点库)
+  → P2-2 (大厂风格预设 + 职级校准 + 压测/复盘蓝图)
+  → P2-3 (第 0 轮项目自述 + 自然口吻承接 + 真实沉浸模式)
+  → P2-4 (参考计时器 + 浏览器 TTS 语音播报闭环)
+  → P2-5 (高频考点覆盖图谱 + 职级对标 + A4 打印兼容)
+  ══ P2 里程碑：无限逼近真实大厂资深面试官一对一深挖 ══
 ```
 
-> **提示**：P1 内部建议按 **`P1-2 → P1-4 → P1-3 → P1-1`** 顺序推进——先守住数据不丢和语音/PDF/Hint 高频体验，再补齐多语言实战与私有仓库，每完成 1 个 Task 独立运行 `pnpm verify && pnpm build` 并做一次原子 Commit。
+> **提示**：P1 内部建议按 **`P1-2 → P1-4 → P1-3 → P1-1`** 顺序推进；待 P0 / P1 全部完成后再按 **`P2-1 → P2-2 → P2-3 → P2-4 → P2-5`** 顺序施工，每完成 1 个 Task 独立运行 `pnpm verify && pnpm build` 并做一次原子 Commit。

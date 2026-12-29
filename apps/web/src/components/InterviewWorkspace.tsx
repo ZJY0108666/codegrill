@@ -32,6 +32,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { CodeChallengePanel } from './CodeChallengePanel';
+import { CodeEditor } from './CodeEditor';
 import { CodeEvidencePanel } from './CodeEvidencePanel';
 import {
   analyzeAnswerSignals,
@@ -954,36 +955,28 @@ export function InterviewWorkspace({
             )}
 
             {showPatchEditor && (
-              <div className="mb-2.5 rounded-xl border border-emerald-500/25 bg-[var(--bg-elevated)] p-2.5">
-                <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] text-emerald-300">
-                  <span>改写代码补丁（支持 Tab 缩进，随回答一并评审）</span>
+              <div className="mb-2.5 overflow-hidden rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] transition-colors duration-150 focus-within:border-blue-400/60 focus-within:ring-2 focus-within:ring-blue-400/20">
+                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[10px] text-zinc-400">
+                  <span>改写代码补丁 · Tab 缩进 · Ctrl+Z 撤销</span>
                   <button
                     type="button"
                     onClick={() => setShowPatchEditor(false)}
-                    className="text-slate-400 hover:text-slate-200"
+                    className="text-zinc-400 transition-colors duration-150 hover:text-zinc-100"
                   >
                     收起
                   </button>
                 </div>
-                <textarea
-                  rows={6}
+                <CodeEditor
                   value={codePatch}
-                  onChange={(e) => setCodePatch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Tab') {
-                      e.preventDefault();
-                      const el = e.currentTarget;
-                      const start = el.selectionStart;
-                      const end = el.selectionEnd;
-                      const next = `${codePatch.slice(0, start)}  ${codePatch.slice(end)}`;
-                      setCodePatch(next);
-                      window.requestAnimationFrame(() => {
-                        el.selectionStart = el.selectionEnd = start + 2;
-                      });
-                    }
-                  }}
+                  onChange={setCodePatch}
+                  language={inspectedFile?.language}
+                  filePath={inspectedTurn?.evidence.filePath}
+                  resetKey={`${session.id}:${session.currentTurn}:patch`}
+                  onSubmitShortcut={() => void handleSubmit()}
                   placeholder="// 在此补全或改写关键代码行…"
-                  className="w-full resize-y rounded-lg border border-white/[0.06] bg-[#0d1017] p-2.5 font-mono text-[11px] leading-5 text-emerald-100 placeholder:text-slate-600 focus:border-emerald-500/50 focus:outline-none"
+                  minHeight="132px"
+                  maxHeight="240px"
+                  ariaLabel="改写代码补丁编辑器"
                 />
               </div>
             )}

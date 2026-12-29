@@ -21,6 +21,7 @@ import {
   runChallengeInSandbox,
   type SandboxRunResult,
 } from '../lib/js-sandbox';
+import { CodeEditor } from './CodeEditor';
 
 interface CodeChallengePanelProps {
   apiBaseUrl: string;
@@ -126,19 +127,19 @@ export function CodeChallengePanel({
 
   if (!challenge) {
     return (
-      <div className="surface-card space-y-4 rounded-2xl p-5">
+      <div className="surface-card space-y-4 rounded-xl p-5">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-medium text-slate-100">
-            <Code2 className="h-4 w-4 text-emerald-400" />
+          <h3 className="flex items-center gap-2 text-sm font-medium text-zinc-100">
+            <Code2 className="h-4 w-4 text-zinc-400" />
             代码实战沙箱
           </h3>
-          <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+          <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
             浏览器 Web Worker
           </span>
         </div>
 
-        <p className="text-xs leading-relaxed text-slate-400">
-          围绕 <code className="text-sky-300">{turn.evidence.symbolName}</code> 写一个独立 JS 函数并跑测试用例（仅在本地浏览器沙箱运行，2s 超时保护）。
+        <p className="text-xs leading-relaxed text-zinc-400">
+          围绕 <code className="text-blue-400">{turn.evidence.symbolName}</code> 写一个独立 JS 函数并跑测试用例（仅在本地浏览器沙箱运行，2s 超时保护）。
         </p>
 
         <div className="grid gap-2.5 sm:grid-cols-2">
@@ -146,7 +147,7 @@ export function CodeChallengePanel({
             type="button"
             disabled={isLoading}
             onClick={() => void fetchChallenge(true)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-xs font-semibold text-slate-950 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.5)] transition hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-2.5 text-xs font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.98] disabled:opacity-60"
           >
             {isLoading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -159,19 +160,19 @@ export function CodeChallengePanel({
             type="button"
             disabled={isLoading}
             onClick={() => void fetchChallenge(false)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2.5 text-xs font-medium text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.98] disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3.5 py-2.5 text-xs font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07] active:scale-[0.98] disabled:opacity-60"
           >
             {isLoading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
+              <Sparkles className="h-3.5 w-3.5 text-zinc-400" />
             )}
             AI 按源码出题
           </button>
         </div>
 
         {loadError && (
-          <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
             {loadError}
           </p>
         )}
@@ -180,16 +181,16 @@ export function CodeChallengePanel({
   }
 
   return (
-    <div className="surface-card space-y-3 rounded-2xl p-5">
+    <div className="surface-card space-y-3 rounded-xl p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-slate-100">{challenge.title}</h3>
-            <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+            <h3 className="text-sm font-semibold text-zinc-100">{challenge.title}</h3>
+            <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
               {challenge.source === 'llm' ? 'AI 定制' : '内置题库'}
             </span>
           </div>
-          <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-400">
+          <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-zinc-400">
             {challenge.description}
           </p>
         </div>
@@ -200,10 +201,10 @@ export function CodeChallengePanel({
           <button
             type="button"
             onClick={() => setShowHint((prev) => !prev)}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans transition ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 font-sans transition-colors duration-150 ${
               showHint
                 ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]'
+                : 'border-white/[0.1] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
             }`}
           >
             <Lightbulb className="h-3 w-3" />
@@ -213,7 +214,7 @@ export function CodeChallengePanel({
         <button
           type="button"
           onClick={() => setShowSolution((prev) => !prev)}
-          className="rounded-full border border-white/[0.1] bg-white/[0.03] px-2.5 py-0.5 font-sans text-slate-300 transition hover:bg-white/[0.08]"
+          className="rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 py-0.5 font-sans text-zinc-300 transition-colors duration-150 hover:bg-white/[0.07]"
         >
           {showSolution ? '隐藏参考解' : '查看参考解'}
         </button>
@@ -223,7 +224,7 @@ export function CodeChallengePanel({
             setCode(challenge.starterCode);
             setRunResult(null);
           }}
-          className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.03] px-2.5 py-0.5 font-sans text-slate-300 transition hover:bg-white/[0.08]"
+          className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 py-0.5 font-sans text-zinc-300 transition-colors duration-150 hover:bg-white/[0.07]"
         >
           <RotateCcw className="h-2.5 w-2.5" />
           重置
@@ -231,14 +232,14 @@ export function CodeChallengePanel({
       </div>
 
       {showHint && challenge.hint && (
-        <p className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-100/90">
+        <p className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-100/90">
           提示：{challenge.hint}
         </p>
       )}
 
       {showSolution && (
-        <div className="rounded-xl border border-white/[0.08] bg-[#090b0f] p-2.5">
-          <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] text-slate-400">
+        <div className="rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-2.5">
+          <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] text-zinc-400">
             <span>参考实现（纯 JS）</span>
             <button
               type="button"
@@ -251,44 +252,32 @@ export function CodeChallengePanel({
                   2_000,
                 );
               }}
-              className="text-emerald-300 hover:underline"
+              className="text-blue-400 hover:underline"
             >
               填入编辑器
             </button>
           </div>
-          <pre className="max-h-40 overflow-auto whitespace-pre font-mono text-[11px] leading-5 text-emerald-100/90">
+          <pre className="max-h-40 overflow-auto whitespace-pre font-mono text-[11px] leading-5 text-zinc-200">
             {challenge.referenceSolution}
           </pre>
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#090b0f]">
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-1.5 font-mono text-[10px] text-slate-500">
-          <span>{challenge.functionName}.js · Tab 缩进</span>
+      <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] transition-colors duration-150 focus-within:border-blue-400/60 focus-within:ring-2 focus-within:ring-blue-400/20">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[10px] text-zinc-500">
+          <span>{challenge.functionName}.js · Tab 缩进 · Ctrl+Z 撤销</span>
           <span>Ctrl+Enter 运行</span>
         </div>
-        <textarea
-          rows={9}
-          spellCheck={false}
+        <CodeEditor
           value={code}
-          onChange={(e) => setCode(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Tab') {
-              e.preventDefault();
-              const el = e.currentTarget;
-              const start = el.selectionStart;
-              const end = el.selectionEnd;
-              const next = `${code.slice(0, start)}  ${code.slice(end)}`;
-              setCode(next);
-              window.requestAnimationFrame(() => {
-                el.selectionStart = el.selectionEnd = start + 2;
-              });
-            } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-              e.preventDefault();
-              void handleRun();
-            }
-          }}
-          className="w-full resize-y bg-[#090b0f] p-3 font-mono text-[11px] leading-5 text-slate-100 focus:outline-none"
+          onChange={setCode}
+          language="javascript"
+          filePath={`${challenge.functionName}.js`}
+          resetKey={`${turn.turnIndex}:${challenge.title}`}
+          onSubmitShortcut={() => void handleRun()}
+          minHeight="180px"
+          maxHeight="320px"
+          ariaLabel="代码实战编辑器"
         />
       </div>
 
@@ -297,7 +286,7 @@ export function CodeChallengePanel({
           type="button"
           disabled={isRunning}
           onClick={() => void handleRun()}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.5)] transition hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-60"
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-2 text-xs font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.98] disabled:opacity-60"
         >
           {isRunning ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -309,7 +298,7 @@ export function CodeChallengePanel({
         <button
           type="button"
           onClick={handleInject}
-          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs text-slate-200 transition hover:bg-white/[0.08] active:scale-[0.98]"
+          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07] active:scale-[0.98]"
         >
           <Send className="h-3.5 w-3.5" />
           {feedbackTip === '已带入左侧回答' ? '已带入 ✓' : '带入左侧回答'}
@@ -317,23 +306,23 @@ export function CodeChallengePanel({
       </div>
 
       {feedbackTip && feedbackTip !== '已带入左侧回答' && (
-        <p role="status" className="font-mono text-[11px] text-emerald-300">
+        <p role="status" className="font-mono text-[11px] text-emerald-400">
           ✓ {feedbackTip}
         </p>
       )}
 
       {runResult && (
-        <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#090b0f] p-3">
+        <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-3">
           <div className="flex items-center justify-between font-mono text-xs">
             <span
               className={`inline-flex items-center gap-1.5 font-semibold ${
-                runResult.allPassed ? 'text-emerald-300' : 'text-rose-300'
+                runResult.allPassed ? 'text-emerald-400' : 'text-red-400'
               }`}
             >
               {runResult.allPassed ? (
                 <CheckCircle2 className="h-4 w-4 text-emerald-400" />
               ) : (
-                <XCircle className="h-4 w-4 text-rose-400" />
+                <XCircle className="h-4 w-4 text-red-400" />
               )}
               {runResult.compileError
                 ? runResult.timedOut
@@ -343,13 +332,13 @@ export function CodeChallengePanel({
                   ? `全部通过 ${runResult.passedCount}/${runResult.totalCount}`
                   : `通过 ${runResult.passedCount}/${runResult.totalCount}`}
             </span>
-            <span className="tabular-nums-text text-[10px] text-slate-500">
+            <span className="tabular-nums-text text-[10px] text-zinc-500">
               {runResult.totalDurationMs}ms
             </span>
           </div>
 
           {runResult.compileError && (
-            <pre className="whitespace-pre-wrap rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 font-mono text-[11px] text-rose-200">
+            <pre className="whitespace-pre-wrap rounded-md border border-red-500/30 bg-red-500/10 p-2 font-mono text-[11px] text-red-200">
               {runResult.compileError}
             </pre>
           )}
@@ -361,10 +350,10 @@ export function CodeChallengePanel({
                 return (
                   <div
                     key={`${tc.name}-${idx}`}
-                    className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] ${
+                    className={`rounded-md border px-2.5 py-1.5 font-mono text-[11px] ${
                       tc.passed
                         ? 'border-emerald-500/20 bg-emerald-500/5'
-                        : 'border-rose-500/25 bg-rose-500/5'
+                        : 'border-red-500/25 bg-red-500/5'
                     }`}
                   >
                     <button
@@ -374,45 +363,45 @@ export function CodeChallengePanel({
                     >
                       <span className="inline-flex items-center gap-1.5">
                         {isOpen ? (
-                          <ChevronDown className="h-3 w-3 text-slate-400" />
+                          <ChevronDown className="h-3 w-3 text-zinc-400" />
                         ) : (
-                          <ChevronRight className="h-3 w-3 text-slate-400" />
+                          <ChevronRight className="h-3 w-3 text-zinc-400" />
                         )}
-                        <span className={tc.passed ? 'text-emerald-300' : 'text-rose-300'}>
+                        <span className={tc.passed ? 'text-emerald-400' : 'text-red-400'}>
                           {tc.passed ? 'PASS' : 'FAIL'}
                         </span>
-                        <span className="font-sans text-slate-200">{tc.name}</span>
+                        <span className="font-sans text-zinc-200">{tc.name}</span>
                       </span>
-                      <span className="tabular-nums-text text-[10px] text-slate-500">
+                      <span className="tabular-nums-text text-[10px] text-zinc-500">
                         {tc.durationMs}ms
                       </span>
                     </button>
 
                     {isOpen && (
-                      <div className="mt-2 space-y-1 border-t border-white/[0.06] pt-2 text-[10px] leading-relaxed text-slate-300">
+                      <div className="mt-2 space-y-1 border-t border-[var(--border-subtle)] pt-2 text-[10px] leading-relaxed text-zinc-300">
                         <p className="break-all">
-                          <span className="text-slate-500">输入：</span>
+                          <span className="text-zinc-500">输入：</span>
                           {formatSandboxValue(tc.args)}
                         </p>
                         <p className="break-all">
-                          <span className="text-slate-500">期望：</span>
-                          <span className="text-emerald-300">
+                          <span className="text-zinc-500">期望：</span>
+                          <span className="text-emerald-400">
                             {formatSandboxValue(tc.expected)}
                           </span>
                         </p>
                         {tc.error ? (
-                          <p className="break-all text-rose-300">异常：{tc.error}</p>
+                          <p className="break-all text-red-300">异常：{tc.error}</p>
                         ) : (
                           <p className="break-all">
-                            <span className="text-slate-500">实际：</span>
-                            <span className={tc.passed ? 'text-emerald-300' : 'text-rose-300'}>
+                            <span className="text-zinc-500">实际：</span>
+                            <span className={tc.passed ? 'text-emerald-400' : 'text-red-400'}>
                               {formatSandboxValue(tc.actual)}
                             </span>
                           </p>
                         )}
                         {tc.logs.length > 0 && (
-                          <p className="break-all text-sky-300">
-                            <span className="text-slate-500">日志：</span>
+                          <p className="break-all text-blue-400">
+                            <span className="text-zinc-500">日志：</span>
                             {tc.logs.join(' | ')}
                           </p>
                         )}

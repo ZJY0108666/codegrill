@@ -111,6 +111,7 @@ export function InterviewWorkspace({
   const [isRecording, setIsRecording] = useState(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number>(session.currentTurn);
   const [mobileTab, setMobileTab] = useState<'chat' | 'code' | 'challenge'>('chat');
   const [rightTab, setRightTab] = useState<'evidence' | 'challenge'>('evidence');
@@ -262,6 +263,15 @@ export function InterviewWorkspace({
     setExpandedFeedback((prev) => ({ ...prev, [turnIndex]: !prev[turnIndex] }));
   };
 
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (!el || !streamingText) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 140) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [streamingText]);
+
   const activeTurn = session.turns[session.turns.length - 1];
   const composedAnswer =
     answerMode === 'structured'
@@ -365,6 +375,9 @@ export function InterviewWorkspace({
           } else if (evt.type === 'turn_chunk') {
             setStreamingTurnIndex(evt.turnIndex);
             setStreamingText((prev) => prev + evt.delta);
+          } else if (evt.type === 'turn_chunk_reset') {
+            setStreamingTurnIndex(evt.turnIndex);
+            setStreamingText('');
           } else if (evt.type === 'turn_ready') {
             try {
               window.sessionStorage.removeItem(draftKey);
@@ -610,7 +623,7 @@ export function InterviewWorkspace({
             mobileTab === 'chat' ? 'flex' : 'hidden'
           }`}
         >
-          <div className="max-h-[560px] flex-1 space-y-5 overflow-y-auto p-5">
+          <div ref={chatScrollRef} className="max-h-[560px] flex-1 space-y-5 overflow-y-auto p-5">
             {session.turns.map((turn) => {
               const evaluation = turn.evaluation ?? liveEvaluations[turn.turnIndex];
               const isOpen = Boolean(expandedFeedback[turn.turnIndex]);
@@ -817,12 +830,16 @@ export function InterviewWorkspace({
             )}
 
             {streamingText && (
-              <div className="rounded-lg border border-emerald-500/40 bg-[var(--bg-elevated)] p-4">
+              <div className="rounded-lg border border-white/[0.12] bg-[var(--bg-elevated)] p-4">
                 <p className="mb-2 font-mono text-[11px] text-emerald-400">
                   面试官 · 第 {streamingTurnIndex ?? session.currentTurn + 1} 轮（流式追问中…）
                 </p>
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
                   {streamingText}
+                  <span
+                    className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-zinc-300 align-middle"
+                    aria-hidden="true"
+                  />
                 </p>
               </div>
             )}

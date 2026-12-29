@@ -4,6 +4,7 @@ import type { RepoAnalyzerService } from '../../repo-analyzer/repo-analyzer.serv
 import { InterviewService } from '../interview.service';
 import { LlmClientService } from '../llm-client.service';
 import { SessionStoreService } from '../session-store.service';
+import { QUESTION_META_DELIMITER } from '../stream-question-parser';
 
 const MOCK_ANALYSIS: RepoAnalysisResult = {
   owner: 'vercel',
@@ -516,5 +517,198 @@ describe('InterviewService', () => {
     expect(finished.report?.overallScore).toBe(84);
     expect(finished.report?.starRewrites).toHaveLength(2);
     expect(finished.report?.blindSpots[0]?.title).toBe('缺乏容量上限分析');
+  });
+
+  it('streams two-stage live questions without leaking split delimiters', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    vi.spyOn(llm, 'generateJson').mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        depthScore: 4,
+        coveredPoints: ['缓存设计'],
+        gapSummary: '可以继续补充边界细节',
+        action: 'next_topic',
+        referenceAnswerHint: '补充并发锁和超时控制',
+      }),
+      tokensUsed: 80,
+    });
+
+    const splitIdx = Math.floor(QUESTION_META_DELIMITER.length / 2);
+    vi.spyOn(llm, 'generateTextStream').mockImplementationOnce(async (_msgs, _tier, opts) => {
+      const pieces = [
+        '在 src/cache.ts 的 getCache 函数里，',
+        `当多个请求同时穿透时怎么防并发击穿？\n${QUESTION_META_DELIMITER.slice(0, splitIdx)}`,
+        `${QUESTION_META_DELIMITER.slice(splitIdx)}\n${JSON.stringify({
+          intent: '并发防击穿',
+          evidence: { filePath: 'src/cache.ts', symbolName: 'getCache', startLine: 10, endLine: 45 },
+        })}`,
+      ];
+      for (const piece of pieces) {
+        opts.onDelta(piece);
+      }
+      return { fullText: pieces.join(''), tokensUsed: 140 };
+    });
+
+    const events: SseInterviewEvent[] = [];
+    const next = await service.submitAnswerWithProgress(
+      session.id,
+      { answer: '我通过请求合并和超时兜底避免了重复请求和死锁。' },
+      (evt) => events.push(evt),
+    );
+
+    const streamedText = events
+      .filter((e): e is Extract<SseInterviewEvent, { type: 'turn_chunk' }> => e.type === 'turn_chunk')
+      .map((e) => e.delta)
+      .join('');
+    expect(streamedText).toBe('在 src/cache.ts 的 getCache 函数里，当多个请求同时穿透时怎么防并发击穿？');
+    expect(streamedText).not.toContain('<<<');
+    expect(streamedText).not.toContain('META');
+    expect(next.turns[1]?.evidence.symbolName).toBe('getCache');
+  });
+
+  it('falls back cleanly when live streaming model returns raw JSON without delimiter', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    vi.spyOn(llm, 'generateJson').mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        depthScore: 4,
+        coveredPoints: ['缓存'],
+        gapSummary: '可补充淘汰策略',
+        action: 'next_topic',
+        referenceAnswerHint: '对比 LRU 与 TTL',
+      }),
+      tokensUsed: 60,
+    });
+
+    const rawJson = JSON.stringify({
+      question: '请说明 src/cache.ts 的 getCache 如何防止缓存键冲突？',
+      intent: '键冲突考察',
+      evidence: { filePath: 'src/cache.ts', symbolName: 'getCache', startLine: 10, endLine: 45 },
+    });
+    vi.spyOn(llm, 'generateTextStream').mockImplementationOnce(async (_msgs, _tier, opts) => {
+      opts.onDelta(rawJson.slice(0, 10));
+      opts.onDelta(rawJson.slice(10));
+      return { fullText: rawJson, tokensUsed: 110 };
+    });
+
+    const events: SseInterviewEvent[] = [];
+    const next = await service.submitAnswerWithProgress(
+      session.id,
+      { answer: '通过规范化序列化 key 并控制缓存上限防止碰撞。' },
+      (evt) => events.push(evt),
+    );
+
+    const streamedText = events
+      .filter((e): e is Extract<SseInterviewEvent, { type: 'turn_chunk' }> => e.type === 'turn_chunk')
+      .map((e) => e.delta)
+      .join('');
+    expect(streamedText).toBe('请说明 src/cache.ts 的 getCache 如何防止缓存键冲突？');
+    expect(next.turns[1]?.question).toBe(streamedText);
+  });
+
+  it('emits turn_chunk_reset before retrying when first streamed question fails evidence verification', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    vi.spyOn(llm, 'generateJson').mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        depthScore: 4,
+        coveredPoints: ['缓存'],
+        gapSummary: '可继续细化',
+        action: 'next_topic',
+        referenceAnswerHint: '补充监控指标',
+      }),
+      tokensUsed: 60,
+    });
+
+    vi.spyOn(llm, 'generateTextStream')
+      .mockImplementationOnce(async (_msgs, _tier, opts) => {
+        const bad = `请解释 src/ghost.ts 的 fakeFn 怎么工作？\n${QUESTION_META_DELIMITER}\n${JSON.stringify({
+          intent: '幻觉测试',
+          evidence: { filePath: 'src/ghost.ts', symbolName: 'fakeFn', startLine: 1, endLine: 10 },
+        })}`;
+        opts.onDelta(bad);
+        return { fullText: bad, tokensUsed: 90 };
+      })
+      .mockImplementationOnce(async (_msgs, _tier, opts) => {
+        const good = `请解释 src/cache.ts 的 getCache 在高并发下如何保证一致性？\n${QUESTION_META_DELIMITER}\n${JSON.stringify({
+          intent: '并发一致性',
+          evidence: { filePath: 'src/cache.ts', symbolName: 'getCache', startLine: 10, endLine: 45 },
+        })}`;
+        opts.onDelta(good);
+        return { fullText: good, tokensUsed: 120 };
+      });
+
+    const events: SseInterviewEvent[] = [];
+    const next = await service.submitAnswerWithProgress(
+      session.id,
+      { answer: '通过并发去重和超时策略保证核心路径稳定运行。' },
+      (evt) => events.push(evt),
+    );
+
+    const resetIdx = events.findIndex((e) => e.type === 'turn_chunk_reset');
+    expect(resetIdx).toBeGreaterThan(-1);
+    const afterReset = events
+      .slice(resetIdx + 1)
+      .filter((e): e is Extract<SseInterviewEvent, { type: 'turn_chunk' }> => e.type === 'turn_chunk')
+      .map((e) => e.delta)
+      .join('');
+    expect(afterReset).toBe('请解释 src/cache.ts 的 getCache 在高并发下如何保证一致性？');
+    expect(next.turns[1]?.evidence.filePath).toBe('src/cache.ts');
+  });
+
+  it('streams mock mode questions smoothly in multiple turn_chunk events', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    const events: SseInterviewEvent[] = [];
+    const next = await service.submitAnswerWithProgress(
+      session.id,
+      { answer: '在 getCache 中通过请求合并和异常边界处理保证一致性。' },
+      (evt) => events.push(evt),
+    );
+
+    const chunks = events.filter(
+      (e): e is Extract<SseInterviewEvent, { type: 'turn_chunk' }> => e.type === 'turn_chunk',
+    );
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.map((c) => c.delta).join('')).toBe(next.turns[1]?.question);
   });
 });

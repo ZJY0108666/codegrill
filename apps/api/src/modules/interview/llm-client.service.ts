@@ -16,10 +16,33 @@ export interface LlmJsonResult {
   tokensUsed: number;
 }
 
+export interface LlmStreamResult {
+  fullText: string;
+  tokensUsed: number;
+}
+
+export interface LlmStreamOptions {
+  onDelta: (delta: string) => void;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
 interface OpenAiChatResponse {
   choices?: Array<{
     message?: {
       content?: string | null;
+    };
+  }>;
+  usage?: {
+    total_tokens?: number;
+  };
+}
+
+interface OpenAiStreamChunk {
+  choices?: Array<{
+    delta?: {
+      content?: string | null;
+      reasoning_content?: string | null;
     };
   }>;
   usage?: {
@@ -157,6 +180,120 @@ export class LlmClientService {
       };
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  async generateTextStream(
+    messages: ChatMessage[],
+    tier: 'fast' | 'strong',
+    options: LlmStreamOptions,
+  ): Promise<LlmStreamResult> {
+    if (!this.apiKey) {
+      throw new Error('LLM_API_KEY is not configured');
+    }
+    if (options.signal?.aborted) {
+      throw new Error('LLM stream aborted');
+    }
+
+    const model = tier === 'strong' ? this.strongModel : this.fastModel;
+    const timeoutMs =
+      options.timeoutMs ?? (tier === 'strong' ? STRONG_TIMEOUT_MS : FAST_TIMEOUT_MS);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onExternalAbort = () => controller.abort();
+    options.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    try {
+      const response = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: 0.4,
+          stream: true,
+          stream_options: { include_usage: true },
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        throw new Error(`LLM HTTP ${response.status}: ${text.slice(0, 200)}`);
+      }
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!contentType.toLowerCase().includes('text/event-stream') || !response.body) {
+        const data = (await response.json()) as OpenAiChatResponse;
+        const content = data.choices?.[0]?.message?.content ?? '';
+        if (!content) {
+          throw new Error('LLM returned empty content');
+        }
+        options.onDelta(content);
+        return {
+          fullText: content,
+          tokensUsed: Number(data.usage?.total_tokens ?? 0),
+        };
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let fullText = '';
+      let tokensUsed = 0;
+
+      const processLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line || line.startsWith(':') || !line.startsWith('data:')) return;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr || dataStr === '[DONE]') return;
+
+        let chunk: OpenAiStreamChunk;
+        try {
+          chunk = JSON.parse(dataStr) as OpenAiStreamChunk;
+        } catch {
+          return;
+        }
+
+        const totalTokens = chunk.usage?.total_tokens;
+        if (typeof totalTokens === 'number' && totalTokens > 0) {
+          tokensUsed = totalTokens;
+        }
+
+        const deltaContent = chunk.choices?.[0]?.delta?.content;
+        if (typeof deltaContent === 'string' && deltaContent.length > 0) {
+          fullText += deltaContent;
+          options.onDelta(deltaContent);
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          processLine(line);
+        }
+      }
+
+      if (buffer.trim()) {
+        processLine(buffer);
+      }
+
+      if (!fullText) {
+        throw new Error('LLM stream returned empty content');
+      }
+
+      return { fullText, tokensUsed };
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onExternalAbort);
     }
   }
 

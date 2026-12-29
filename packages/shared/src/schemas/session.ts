@@ -156,6 +156,7 @@ export type SseInterviewEvent =
   | { type: 'stage'; stage: SseInterviewStage; message: string }
   | { type: 'turn_evaluated'; turnIndex: number; evaluation: TurnEvaluation }
   | { type: 'turn_chunk'; turnIndex: number; delta: string }
+  | { type: 'turn_chunk_reset'; turnIndex: number }
   | { type: 'turn_ready'; session: InterviewSessionState }
   | { type: 'report_ready'; session: InterviewSessionState }
   | { type: 'error'; code: string; message: string };

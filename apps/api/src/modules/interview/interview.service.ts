@@ -48,9 +48,23 @@ import {
   buildEvaluationMessages,
   buildQuestionMessages,
   buildReportMessages,
+  buildStreamingQuestionMessages,
   formatReportMarkdown,
 } from './prompt-builder';
 import { SessionStoreService } from './session-store.service';
+import { TwoStageQuestionStreamParser } from './stream-question-parser';
+
+function splitForMockStream(text: string, size = 10): string[] {
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length; i += size) {
+    chunks.push(text.slice(i, i + size));
+  }
+  return chunks;
+}
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function stripMarkdownCodeFence(raw: string): string {
   const trimmed = raw.trim();
@@ -419,6 +433,7 @@ export class InterviewService {
     id: string,
     rawBody: unknown,
     onEvent?: (evt: SseInterviewEvent) => void,
+    signal?: AbortSignal,
   ): Promise<InterviewSessionState> {
     if (this.activeSessionLocks.has(id)) {
       throw new RepoAnalyzerError(
@@ -430,7 +445,7 @@ export class InterviewService {
 
     this.activeSessionLocks.add(id);
     try {
-      return await this.processAnswerSubmission(id, rawBody, onEvent);
+      return await this.processAnswerSubmission(id, rawBody, onEvent, signal);
     } finally {
       this.activeSessionLocks.delete(id);
     }
@@ -440,6 +455,7 @@ export class InterviewService {
     id: string,
     rawBody: unknown,
     onEvent?: (evt: SseInterviewEvent) => void,
+    signal?: AbortSignal,
   ): Promise<InterviewSessionState> {
     const session = await this.getSession(id);
     if (session.status !== 'INTERVIEWING') {
@@ -472,12 +488,11 @@ export class InterviewService {
 
     const consecutive = countConsecutiveSameFileTurns(session.turns);
 
-    // Speculative parallelism: while the answer is being evaluated, pre-generate the
-    // next_topic question in the background. If the evaluation asks for a follow-up the
-    // pre-generated turn is discarded; otherwise it removes a full LLM round-trip.
+    // Speculative parallelism only runs for non-streaming callers so streaming calls
+    // always emit genuine token-level deltas without wasting an extra speculative round-trip.
     const nextTurnIndex = session.currentTurn + 1;
     const pregeneration: Promise<{ turn: InterviewTurnRecord; tokensUsed: number } | null> | null =
-      session.currentTurn < session.maxTurns && this.llmClient.getMode() === 'live'
+      !onEvent && session.currentTurn < session.maxTurns && this.llmClient.getMode() === 'live'
         ? this.generateTurnWithVerification(session, nextTurnIndex, { mode: 'next_topic' }).catch(
             () => null,
           )
@@ -541,12 +556,20 @@ export class InterviewService {
         (await this.generateTurnWithVerification(session, nextTurnIndex, {
           mode,
           previousTurn: activeTurn,
+          signal,
           onVerifying: () =>
             onEvent?.({
               type: 'stage',
               stage: 'verifying_evidence',
               message: '正在强校验追问引用的文件路径、符号与行号…',
             }),
+          ...(onEvent
+            ? {
+                onChunk: (delta: string) =>
+                  onEvent({ type: 'turn_chunk', turnIndex: nextTurnIndex, delta }),
+                onReset: () => onEvent({ type: 'turn_chunk_reset', turnIndex: nextTurnIndex }),
+              }
+            : {}),
         }));
       session.turns.push(turn);
       session.currentTurn = nextTurnIndex;
@@ -610,7 +633,10 @@ export class InterviewService {
     options?: {
       mode?: 'follow_up' | 'next_topic';
       previousTurn?: InterviewTurnRecord;
+      signal?: AbortSignal;
       onVerifying?: () => void;
+      onChunk?: (delta: string) => void;
+      onReset?: () => void;
     },
   ): Promise<{ turn: InterviewTurnRecord; tokensUsed: number }> {
     const mode = options?.mode ?? 'next_topic';
@@ -621,6 +647,17 @@ export class InterviewService {
         mode,
         previousTurn: options?.previousTurn,
       });
+      if (options?.onChunk) {
+        const chunks = splitForMockStream(mockQ.question, 10);
+        const paceMs = process.env.NODE_ENV === 'test' ? 0 : 12;
+        for (const chunk of chunks) {
+          if (options.signal?.aborted) break;
+          options.onChunk(chunk);
+          if (paceMs > 0) {
+            await delayMs(paceMs);
+          }
+        }
+      }
       options?.onVerifying?.();
       const { codeSnippet, codeSlice } = this.attachSlice(session, mockQ.evidence);
       return {
@@ -636,20 +673,61 @@ export class InterviewService {
 
     let tokensUsed = 0;
     let lastError: string | undefined;
+    let hasEverEmitted = false;
+    const isStreaming = Boolean(options?.onChunk);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        const messages = buildQuestionMessages(session, turnIndex, {
-          mode,
-          previousTurn: options?.previousTurn,
-          retryError: lastError,
-        });
-        const modelTier = attempt === 0 ? 'strong' : 'fast';
-        const res = await this.llmClient.generateJson(messages, modelTier);
-        tokensUsed += res.tokensUsed;
+      if (options?.signal?.aborted) {
+        throw new Error('LLM stream aborted');
+      }
 
-        options?.onVerifying?.();
-        const rawObj = extractJsonObject(res.rawJson);
+      if (isStreaming && attempt > 0 && hasEverEmitted) {
+        options?.onReset?.();
+        hasEverEmitted = false;
+      }
+
+      try {
+        const modelTier = attempt === 0 ? 'strong' : 'fast';
+        let rawObj: unknown;
+        let emittedText = '';
+
+        if (isStreaming && options?.onChunk) {
+          const messages = buildStreamingQuestionMessages(session, turnIndex, {
+            mode,
+            previousTurn: options.previousTurn,
+            retryError: lastError,
+          });
+          const parser = new TwoStageQuestionStreamParser((delta) => {
+            emittedText += delta;
+            hasEverEmitted = true;
+            options.onChunk?.(delta);
+          });
+          const streamRes = await this.llmClient.generateTextStream(messages, modelTier, {
+            onDelta: (delta) => parser.push(delta),
+            signal: options.signal,
+          });
+          tokensUsed += streamRes.tokensUsed;
+
+          options.onVerifying?.();
+          const parsedStream = parser.finish();
+          rawObj = {
+            question: parsedStream.question,
+            ...(parsedStream.intent ? { intent: parsedStream.intent } : {}),
+            ...(parsedStream.evidence !== undefined ? { evidence: parsedStream.evidence } : {}),
+          };
+        } else {
+          const messages = buildQuestionMessages(session, turnIndex, {
+            mode,
+            previousTurn: options?.previousTurn,
+            retryError: lastError,
+          });
+          const res = await this.llmClient.generateJson(messages, modelTier);
+          tokensUsed += res.tokensUsed;
+
+          options?.onVerifying?.();
+          rawObj = extractJsonObject(res.rawJson);
+        }
+
         const validated = InterviewQuestionSchema.safeParse({
           ...(typeof rawObj === 'object' && rawObj !== null ? rawObj : {}),
           turnIndex,
@@ -692,6 +770,15 @@ export class InterviewService {
           ...validated.data,
           evidence: narrowedEvidence,
         };
+
+        if (isStreaming && options?.onChunk && emittedText.trim() !== q.question.trim()) {
+          if (hasEverEmitted) {
+            options.onReset?.();
+          }
+          options.onChunk(q.question);
+          hasEverEmitted = true;
+        }
+
         const { codeSnippet, codeSlice } = this.attachSlice(session, q.evidence);
         return {
           turn: {
@@ -703,14 +790,28 @@ export class InterviewService {
           tokensUsed,
         };
       } catch (err) {
+        if (options?.signal?.aborted) {
+          throw err;
+        }
         lastError = err instanceof Error ? err.message : 'LLM 调用失败';
       }
+    }
+
+    if (options?.signal?.aborted) {
+      throw new Error('LLM stream aborted');
     }
 
     const fallbackQ = this.llmClient.generateMockQuestion(session, turnIndex, usedKeys, {
       mode,
       previousTurn: options?.previousTurn,
     });
+    if (isStreaming && options?.onChunk) {
+      if (hasEverEmitted) {
+        options.onReset?.();
+      }
+      options.onChunk(fallbackQ.question);
+    }
+
     const picked =
       mode === 'follow_up' && options?.previousTurn
         ? { evidence: options.previousTurn.evidence }

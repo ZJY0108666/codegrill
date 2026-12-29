@@ -64,14 +64,6 @@ function startSseKeepAlive(res: Response): () => void {
   return () => clearInterval(timer);
 }
 
-function splitIntoChunks(text: string, size = 10): string[] {
-  const chunks: string[] = [];
-  for (let i = 0; i < text.length; i += size) {
-    chunks.push(text.slice(i, i + size));
-  }
-  return chunks;
-}
-
 @Controller('interviews')
 export class InterviewController {
   constructor(
@@ -214,7 +206,6 @@ export class InterviewController {
   async answerStream(
     @Param('id') id: string,
     @Body() body: unknown,
-    @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -222,32 +213,34 @@ export class InterviewController {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
+    const abortController = new AbortController();
     const stopKeepAlive = startSseKeepAlive(res);
-    req.on('close', () => {
+    res.on('close', () => {
       stopKeepAlive();
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
     });
 
     try {
-      const updated = await this.interviewService.submitAnswerWithProgress(id, body, (evt) => {
-        writeSseEvent(res, evt);
-      });
+      const updated = await this.interviewService.submitAnswerWithProgress(
+        id,
+        body,
+        (evt) => {
+          writeSseEvent(res, evt);
+        },
+        abortController.signal,
+      );
+
+      if (abortController.signal.aborted) return;
 
       if (updated.status === 'COMPLETED') {
         writeSseEvent(res, { type: 'report_ready', session: updated });
       } else {
-        const latestTurn = updated.turns[updated.turns.length - 1];
-        if (latestTurn) {
-          for (const chunk of splitIntoChunks(latestTurn.question, 10)) {
-            writeSseEvent(res, {
-              type: 'turn_chunk',
-              turnIndex: latestTurn.turnIndex,
-              delta: chunk,
-            });
-          }
-        }
         writeSseEvent(res, { type: 'turn_ready', session: updated });
       }
     } catch (error) {
+      if (abortController.signal.aborted) return;
       if (error instanceof RepoAnalyzerError) {
         writeSseEvent(res, {
           type: 'error',
@@ -263,7 +256,9 @@ export class InterviewController {
       }
     } finally {
       stopKeepAlive();
-      res.end();
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
     }
   }
 

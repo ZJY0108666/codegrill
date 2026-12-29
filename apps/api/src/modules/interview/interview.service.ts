@@ -1,17 +1,21 @@
 import crypto from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import {
-  CodeChallengeSchema,
+  CodeChallengeReviewResultSchema,
   CreateInterviewRequestSchema,
   ErrorCode,
   GenerateChallengeRequestSchema,
   InterviewQuestionSchema,
   ReportCorePartSchema,
   ReportStarPartSchema,
+  ReviewChallengeRequestSchema,
+  ReviewCodeChallengeSchema,
+  SandboxCodeChallengeSchema,
   SubmitAnswerRequestSchema,
   TurnEvaluationSchema,
   TurnProgressiveHintsSchema,
   type CodeChallenge,
+  type CodeChallengeReviewResult,
   type CodeEvidence,
   type CodeSlice,
   type DiagnosticReport,
@@ -21,6 +25,7 @@ import {
   type ReportCorePart,
   type ReportStarPart,
   type RetryTurnPracticeResponse,
+  type ReviewCodeChallenge,
   type SharedReportPayload,
   type SseInterviewEvent,
   type TurnEvaluation,
@@ -35,7 +40,13 @@ import {
   type AnalyzeProgressEvent,
 } from '../repo-analyzer/repo-analyzer.service';
 import { buildInterviewBlueprint } from './blueprint-planner';
-import { pickBankChallenge } from './challenge-bank';
+import {
+  buildHeuristicCodeReview,
+  buildNativeReviewChallenge,
+  isJsSandboxLanguage,
+  pickBankChallenge,
+  resolveChallengeLanguage,
+} from './challenge-bank';
 import {
   buildCodeSlice,
   countConsecutiveSameFileTurns,
@@ -48,6 +59,8 @@ import {
 import { LlmClientService } from './llm-client.service';
 import {
   buildChallengeMessages,
+  buildChallengeReviewMessages,
+  buildCodeReviewChallengeMessages,
   buildEvaluationMessages,
   buildProgressiveHintMessages,
   buildQuestionMessages,
@@ -422,41 +435,90 @@ export class InterviewService {
       );
     }
 
-    if (targetTurn.challenge && !preferBank) {
+    const indexedFile = session.repoAnalysis.indexedFiles.find(
+      (f) => f.path === targetTurn.evidence.filePath,
+    );
+    const resolvedLang = resolveChallengeLanguage(
+      indexedFile?.language,
+      targetTurn.evidence.filePath,
+    );
+    const isJsMode = isJsSandboxLanguage(resolvedLang);
+    const expectedMode = isJsMode ? 'sandbox' : 'review';
+
+    if (
+      targetTurn.challenge &&
+      !preferBank &&
+      (targetTurn.challenge.mode ?? 'sandbox') === expectedMode
+    ) {
       return targetTurn.challenge;
     }
 
     let challenge: CodeChallenge;
     let tokensUsed = 0;
 
-    if (preferBank || this.llmClient.getMode() === 'mock') {
-      challenge = pickBankChallenge(
-        targetTurn.evidence.filePath,
-        targetTurn.evidence.symbolName,
-        targetTurn.intent,
-      );
-    } else {
-      try {
-        const messages = buildChallengeMessages(session, targetTurn);
-        const res = await this.llmClient.generateJson(messages, 'fast', 35_000);
-        tokensUsed = res.tokensUsed;
-        const rawObj = extractJsonObject(res.rawJson);
-        const validated = CodeChallengeSchema.safeParse(rawObj);
-        if (validated.success) {
-          challenge = { ...validated.data, source: 'llm' };
-        } else {
-          challenge = pickBankChallenge(
-            targetTurn.evidence.filePath,
-            targetTurn.evidence.symbolName,
-            targetTurn.intent,
-          );
-        }
-      } catch {
+    if (isJsMode) {
+      if (preferBank || this.llmClient.getMode() === 'mock') {
         challenge = pickBankChallenge(
           targetTurn.evidence.filePath,
           targetTurn.evidence.symbolName,
           targetTurn.intent,
+          resolvedLang,
         );
+      } else {
+        try {
+          const messages = buildChallengeMessages(session, targetTurn);
+          const res = await this.llmClient.generateJson(messages, 'fast', 35_000);
+          tokensUsed = res.tokensUsed;
+          const rawObj = extractJsonObject(res.rawJson);
+          const validated = SandboxCodeChallengeSchema.safeParse({
+            ...(typeof rawObj === 'object' && rawObj !== null ? rawObj : {}),
+            mode: 'sandbox',
+            language: resolvedLang,
+          });
+          challenge = validated.success
+            ? { ...validated.data, mode: 'sandbox', language: resolvedLang, source: 'llm' }
+            : pickBankChallenge(
+                targetTurn.evidence.filePath,
+                targetTurn.evidence.symbolName,
+                targetTurn.intent,
+                resolvedLang,
+              );
+        } catch {
+          challenge = pickBankChallenge(
+            targetTurn.evidence.filePath,
+            targetTurn.evidence.symbolName,
+            targetTurn.intent,
+            resolvedLang,
+          );
+        }
+      }
+    } else if (preferBank || this.llmClient.getMode() === 'mock') {
+      challenge = buildNativeReviewChallenge(resolvedLang, targetTurn);
+    } else {
+      try {
+        const messages = buildCodeReviewChallengeMessages(session, targetTurn, resolvedLang);
+        const res = await this.llmClient.generateJson(messages, 'fast', 35_000);
+        tokensUsed = res.tokensUsed;
+        const rawObj = extractJsonObject(res.rawJson);
+        const validated = ReviewCodeChallengeSchema.safeParse({
+          ...(typeof rawObj === 'object' && rawObj !== null ? rawObj : {}),
+          mode: 'review',
+          language: resolvedLang,
+          filePath: targetTurn.evidence.filePath,
+          symbolName: targetTurn.evidence.symbolName,
+        });
+        challenge = validated.success
+          ? {
+              ...validated.data,
+              mode: 'review',
+              language: resolvedLang,
+              filePath: targetTurn.evidence.filePath,
+              symbolName: targetTurn.evidence.symbolName,
+              source: 'llm',
+            }
+          : buildNativeReviewChallenge(resolvedLang, targetTurn);
+      } catch {
+        challenge = buildNativeReviewChallenge(resolvedLang, targetTurn);
       }
     }
 
@@ -472,6 +534,90 @@ export class InterviewService {
     }
 
     return challenge;
+  }
+
+  async reviewTurnChallenge(
+    id: string,
+    turnIndex: number,
+    rawBody: unknown,
+  ): Promise<CodeChallengeReviewResult> {
+    if (!Number.isInteger(turnIndex) || turnIndex < 1) {
+      throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, '轮次编号不合法。', 400);
+    }
+
+    const parsed = ReviewChallengeRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const message = parsed.error.issues[0]?.message ?? '提交评审的代码不合法。';
+      throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, message, 400);
+    }
+
+    const session = await this.getSession(id);
+    const targetTurn = session.turns.find((t) => t.turnIndex === turnIndex);
+    if (!targetTurn) {
+      throw new RepoAnalyzerError(
+        ErrorCode.NOT_FOUND,
+        `未找到第 ${turnIndex} 轮提问记录。`,
+        404,
+      );
+    }
+
+    const indexedFile = session.repoAnalysis.indexedFiles.find(
+      (f) => f.path === targetTurn.evidence.filePath,
+    );
+    const resolvedLang = resolveChallengeLanguage(
+      indexedFile?.language,
+      targetTurn.evidence.filePath,
+    );
+    if (isJsSandboxLanguage(resolvedLang) && targetTurn.challenge?.mode !== 'review') {
+      throw new RepoAnalyzerError(
+        ErrorCode.INVALID_REPO_URL,
+        '当前题目为 JS 浏览器沙箱题，请直接在右侧运行测试用例。',
+        400,
+      );
+    }
+
+    const reviewChallenge: ReviewCodeChallenge =
+      targetTurn.challenge?.mode === 'review'
+        ? targetTurn.challenge
+        : buildNativeReviewChallenge(
+            isJsSandboxLanguage(resolvedLang) ? 'other' : resolvedLang,
+            targetTurn,
+          );
+
+    if (this.llmClient.getMode() === 'mock') {
+      return buildHeuristicCodeReview(reviewChallenge, parsed.data.code);
+    }
+
+    let tokensUsed = 0;
+    let result: CodeChallengeReviewResult;
+    try {
+      const messages = buildChallengeReviewMessages(
+        session,
+        targetTurn,
+        reviewChallenge,
+        parsed.data.code,
+      );
+      const res = await this.llmClient.generateJson(messages, 'fast', 35_000);
+      tokensUsed = res.tokensUsed;
+      const rawObj = extractJsonObject(res.rawJson);
+      const validated = CodeChallengeReviewResultSchema.safeParse(rawObj);
+      result = validated.success
+        ? { ...validated.data, source: 'llm' }
+        : buildHeuristicCodeReview(reviewChallenge, parsed.data.code);
+    } catch {
+      result = buildHeuristicCodeReview(reviewChallenge, parsed.data.code);
+    }
+
+    if (tokensUsed > 0) {
+      this.telemetry?.addTokens(tokensUsed);
+      if (!this.activeSessionLocks.has(id)) {
+        session.tokenUsed += tokensUsed;
+        session.updatedAt = new Date().toISOString();
+        await this.sessionStore.update(session).catch(() => undefined);
+      }
+    }
+
+    return result;
   }
 
   async getTurnHints(id: string, turnIndex: number): Promise<TurnHintResponse> {

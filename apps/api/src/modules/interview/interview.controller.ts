@@ -17,6 +17,7 @@ import {
   ErrorCode,
   type ApiErrorPayload,
   type CodeChallenge,
+  type CodeChallengeReviewResult,
   type InterviewJobSnapshot,
   type InterviewSessionState,
   type InterviewSessionSummary,
@@ -268,6 +269,20 @@ export class InterviewController {
   ): Promise<CodeChallenge> {
     try {
       return await this.interviewService.generateTurnChallenge(id, Number(turnIndex), body);
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Post(':id/turns/:turnIndex/challenge/review')
+  @HttpCode(200)
+  async reviewChallenge(
+    @Param('id') id: string,
+    @Param('turnIndex') turnIndex: string,
+    @Body() body: unknown,
+  ): Promise<CodeChallengeReviewResult> {
+    try {
+      return await this.interviewService.reviewTurnChallenge(id, Number(turnIndex), body);
     } catch (error) {
       throw toHttpException(error);
     }

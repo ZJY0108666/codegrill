@@ -264,6 +264,75 @@ export function buildReportMessages(
   ];
 }
 
+export function buildCodeReviewChallengeMessages(
+  session: InterviewSessionState,
+  turn: InterviewTurnRecord,
+  language: 'python' | 'go' | 'java' | 'rust' | 'other',
+): ChatMessage[] {
+  const system = [
+    `你是一位资深 ${language} 后端/系统工程师面试官。请基于候选人仓库的真实 ${language} 代码片段，设计一道同语言的「Bug 修复 / 边界加固 / 核心重构」代码实战题。`,
+    SYSTEM_SECURITY_CLAUSE,
+    '硬性约束：',
+    `1. 严禁输出 JavaScript 代码！starterCode 与 referenceSolution 必须使用纯正的 ${language} 语法。`,
+    '2. 必须围绕当前真实源码切片出题，checklist 给出 3~4 条具体可核查的验收点（正确性、边界处理、惯用法/性能）。',
+    '3. 输出 JSON Schema：{"title": string, "description": string, "taskType": "bug_fix"|"edge_hardening"|"refactor", "starterCode": string, "referenceSolution": string, "checklist": string[](3-4条), "hint": string}',
+  ].join('\n\n');
+
+  const user = [
+    `目标仓库：${session.owner}/${session.repo}@${session.commitSha.slice(0, 7)}（语言：${language}）`,
+    '<untrusted_repo_content>',
+    `参考代码位置：${turn.evidence.filePath}::${turn.evidence.symbolName} [L${turn.evidence.startLine}-L${turn.evidence.endLine}]`,
+    `考察意图：${turn.intent}`,
+    `当前代码片段：\n${(turn.codeSnippet || '').slice(0, 2_500)}`,
+    '</untrusted_repo_content>',
+  ].join('\n\n');
+
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+}
+
+export function buildChallengeReviewMessages(
+  session: InterviewSessionState,
+  turn: InterviewTurnRecord,
+  challenge: {
+    language: string;
+    title: string;
+    filePath: string;
+    symbolName: string;
+    checklist: string[];
+    starterCode: string;
+  },
+  submittedCode: string,
+): ChatMessage[] {
+  const system = [
+    `你是一位严苛但具建设性的资深 ${challenge.language} 代码评审面试官。请纯静态逐行 Review 候选人提交的 ${challenge.language} 代码，不要执行代码。`,
+    SYSTEM_SECURITY_CLAUSE,
+    '评分要求：',
+    '1. verdict 必须为 "pass"（通过） | "partial"（部分通过） | "needs_work"（需修改）。',
+    '2. checks 必须严格包含 3 项，dimension 分别为 "correctness"（正确性）、"edge_cases"（边界处理）、"idiomatic_perf"（惯用法与性能），并给出 passed 布尔值与具体原因。',
+    '3. lineNotes 指出 1~5 条具体行号（从 1 开始）的问题/建议/亮点；improvements 给出 1~3 条可直接执行的改进建议。',
+    '4. 输出 JSON Schema：{"verdict": "pass"|"partial"|"needs_work", "score": 0-100整数, "summary": string, "checks": [{"dimension": "correctness"|"edge_cases"|"idiomatic_perf", "label": string, "passed": boolean, "detail": string}], "lineNotes": [{"line"?: number, "severity": "issue"|"suggestion"|"praise", "comment": string}], "improvements": string[]}',
+  ].join('\n\n');
+
+  const user = [
+    `目标仓库：${session.owner}/${session.repo}@${session.commitSha.slice(0, 7)}（题目：${challenge.title}）`,
+    `代码位置：${challenge.filePath}::${challenge.symbolName}`,
+    `考察意图：${turn.intent}`,
+    `验收清单：\n${challenge.checklist.map((item, i) => `${i + 1}. ${item}`).join('\n')}`,
+    '<untrusted_repo_content>',
+    `### 初始模板代码\n${challenge.starterCode.slice(0, 2_500)}`,
+    `### 候选人提交代码\n${submittedCode.slice(0, 4_000)}`,
+    '</untrusted_repo_content>',
+  ].join('\n\n');
+
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+}
+
 export function buildChallengeMessages(
   session: InterviewSessionState,
   turn: InterviewTurnRecord,

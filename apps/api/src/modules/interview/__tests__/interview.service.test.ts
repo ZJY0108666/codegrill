@@ -813,4 +813,175 @@ describe('InterviewService', () => {
     expect(fallbackHint.hints.level1).toContain('getCache');
     expect(fallbackHint.hints.level2).toContain('src/cache.ts');
   });
+
+  it('routes non-JS repos strictly to review mode and never falls back to JS bank', async () => {
+    const goAnalysis: RepoAnalysisResult = {
+      ...MOCK_ANALYSIS,
+      owner: 'gin-gonic',
+      repo: 'gin',
+      normalizedUrl: 'https://github.com/gin-gonic/gin',
+      languageSummary: { go: 10 },
+      indexedFiles: [
+        {
+          path: 'gin.go',
+          language: 'go',
+          sizeBytes: 2_000,
+          lineCount: 80,
+          score: 20,
+          scoreReasons: ['core:router'],
+          symbols: [
+            {
+              name: 'ServeHTTP',
+              kind: 'function',
+              signature: 'func (engine *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request)',
+              startLine: 10,
+              endLine: 40,
+              exported: true,
+            },
+          ],
+          previewSnippet: 'func (engine *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {}',
+        },
+      ],
+    };
+
+    const analyzer = {
+      analyze: vi.fn().mockResolvedValue(goAnalysis),
+    } as unknown as RepoAnalyzerService;
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/gin-gonic/gin',
+      jdText: '负责高并发 Go API 服务开发，熟悉路由调度与中间件链路。',
+      targetRole: 'backend',
+      maxTurns: 4,
+    });
+
+    const mockChallenge = await service.generateTurnChallenge(session.id, 1, { preferBank: false });
+    expect(mockChallenge.mode).toBe('review');
+    expect(mockChallenge.language).toBe('go');
+    if (mockChallenge.mode === 'review') {
+      expect(mockChallenge.filePath).toBe('gin.go');
+      expect(mockChallenge.checklist.length).toBeGreaterThanOrEqual(3);
+    }
+
+    const reviewMock = await service.reviewTurnChallenge(session.id, 1, {
+      code: [
+        'func (engine *Engine) ServeHTTP(ctx context.Context, r *http.Request) error {',
+        '  if r == nil { return errors.New("nil req") }',
+        '  if err := ctx.Err(); err != nil { return fmt.Errorf("canceled: %w", err) }',
+        '  defer release()',
+        '  return nil',
+        '}',
+      ].join('\n'),
+    });
+    expect(reviewMock.verdict).toBe('pass');
+    expect(reviewMock.checks).toHaveLength(3);
+    expect(reviewMock.source).toBe('heuristic');
+
+    // Live mode failure during uncached generation must fall back to native Go review, NEVER JS bank.
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    const generateJsonSpy = vi.spyOn(llm, 'generateJson').mockRejectedValueOnce(new Error('LLM down'));
+    const fallbackChallenge = await service.generateTurnChallenge(session.id, 1, {
+      preferBank: false,
+    });
+    // Cached Go review challenge from above is returned cleanly (mode='review', language='go').
+    expect(fallbackChallenge.mode).toBe('review');
+    expect(fallbackChallenge.language).toBe('go');
+    // Reset the unconsumed mock before the Python live session test below.
+    generateJsonSpy.mockReset();
+
+    // Fresh Python session testing live LLM fallback + structured review parsing + token tracking
+    const pyAnalysis: RepoAnalysisResult = {
+      ...MOCK_ANALYSIS,
+      owner: 'pallets',
+      repo: 'flask',
+      normalizedUrl: 'https://github.com/pallets/flask',
+      languageSummary: { python: 10 },
+      indexedFiles: [
+        {
+          path: 'src/flask/app.py',
+          language: 'python',
+          sizeBytes: 2_000,
+          lineCount: 80,
+          score: 20,
+          scoreReasons: ['core:app'],
+          symbols: [
+            {
+              name: 'full_dispatch_request',
+              kind: 'function',
+              signature: 'def full_dispatch_request(self):',
+              startLine: 10,
+              endLine: 40,
+              exported: true,
+            },
+          ],
+          previewSnippet: 'def full_dispatch_request(self):\n    return self.dispatch_request()',
+        },
+      ],
+    };
+    const pyAnalyzer = { analyze: vi.fn().mockResolvedValue(pyAnalysis) } as unknown as RepoAnalyzerService;
+    generateJsonSpy.mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        question: '请说明 src/flask/app.py 中 full_dispatch_request 的异常边界？',
+        intent: '考察异常边界与上下文清理',
+        evidence: {
+          filePath: 'src/flask/app.py',
+          symbolName: 'full_dispatch_request',
+          startLine: 10,
+          endLine: 40,
+        },
+      }),
+      tokensUsed: 90,
+    });
+    const pyService = new InterviewService(pyAnalyzer, llm, new SessionStoreService());
+    const pySession = await pyService.createSession({
+      repoUrl: 'https://github.com/pallets/flask',
+      jdText: '负责 Python Web 服务开发与上下文管理、异常处理边界设计。',
+      targetRole: 'backend',
+      maxTurns: 4,
+    });
+
+    // Simulate live challenge generation returning invalid JSON -> must stay Python review
+    generateJsonSpy.mockResolvedValueOnce({ rawJson: '{broken', tokensUsed: 15 });
+    const pyChallenge = await pyService.generateTurnChallenge(pySession.id, 1, { preferBank: false });
+    expect(pyChallenge.mode).toBe('review');
+    expect(pyChallenge.language).toBe('python');
+
+    // Simulate valid live LLM structured review -> source='llm' and tokens counted
+    generateJsonSpy.mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        verdict: 'partial',
+        score: 74,
+        summary: '已补充 None 校验，建议细化异常类型。',
+        checks: [
+          { dimension: 'correctness', label: '正确性', passed: true, detail: '主流程正确' },
+          { dimension: 'edge_cases', label: '边界处理', passed: true, detail: '已处理空值' },
+          { dimension: 'idiomatic_perf', label: '惯用法与性能', passed: false, detail: '异常范围过宽' },
+        ],
+        lineNotes: [{ line: 3, severity: 'suggestion', comment: '捕获具体异常类型' }],
+        improvements: ['把 except Exception 收窄为预期异常'],
+      }),
+      tokensUsed: 60,
+    });
+    const liveReview = await pyService.reviewTurnChallenge(pySession.id, 1, {
+      code: 'def full_dispatch_request(self):\n    if self is None: raise ValueError("none")\n    return self.dispatch_request()',
+    });
+    expect(liveReview.source).toBe('llm');
+    expect(liveReview.verdict).toBe('partial');
+    expect(liveReview.score).toBe(74);
+    expect((await pyService.getSession(pySession.id)).tokenUsed).toBe(165);
+
+    // JS sandbox turn must reject /challenge/review with 400
+    const jsService = new InterviewService(createAnalyzerMock(), new LlmClientService(), new SessionStoreService());
+    const jsSession = await jsService.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+    await expect(
+      jsService.reviewTurnChallenge(jsSession.id, 1, { code: 'function getCache(k) { return k; }' }),
+    ).rejects.toMatchObject({ httpStatus: 400 });
+  });
 });

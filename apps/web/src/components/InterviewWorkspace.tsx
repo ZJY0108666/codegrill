@@ -50,6 +50,7 @@ import {
   saveTurnDraft,
 } from '../lib/draft-storage';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
+import { resolveEditorLanguage } from '../lib/code-editor-lang';
 import { LLM_MODE_LABELS } from '../lib/labels';
 import {
   formatSpeechError,
@@ -340,6 +341,14 @@ export function InterviewWorkspace({
   const inspectedFile = inspectedTurn
     ? session.repoAnalysis.indexedFiles.find((f) => f.path === inspectedTurn.evidence.filePath)
     : undefined;
+  const inspectedEditorLang = resolveEditorLanguage(
+    inspectedFile?.language,
+    inspectedTurn?.evidence.filePath,
+  );
+  const isJsChallengeTurn =
+    !inspectedEditorLang ||
+    inspectedEditorLang === 'javascript' ||
+    inspectedEditorLang === 'typescript';
 
   const toggleFeedback = (turnIndex: number) => {
     setExpandedFeedback((prev) => ({ ...prev, [turnIndex]: !prev[turnIndex] }));
@@ -1333,7 +1342,7 @@ export function InterviewWorkspace({
               }`}
             >
               <Zap className="h-3.5 w-3.5" />
-              代码实战 (可运行)
+              {isJsChallengeTurn ? '代码实战 (沙箱)' : '代码实战 (AI Review)'}
               {inspectedTurn && solvedTurns[inspectedTurn.turnIndex] && (
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
               )}
@@ -1359,6 +1368,7 @@ export function InterviewWorkspace({
                     apiBaseUrl={apiBaseUrl}
                     sessionId={session.id}
                     turn={inspectedTurn}
+                    fileLanguage={inspectedFile?.language}
                     cachedChallenge={challengesByTurn[inspectedTurn.turnIndex]}
                     onChallengeLoaded={(turnIdx, loaded) =>
                       setChallengesByTurn((prev) => ({ ...prev, [turnIdx]: loaded }))

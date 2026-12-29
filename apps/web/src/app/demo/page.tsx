@@ -13,18 +13,16 @@ export default function DemoReportPage() {
   return (
     <main className="mx-auto max-w-6xl px-6 pb-20 pt-10">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
+        <span className="inline-flex items-center gap-2 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 font-mono text-[11px] text-zinc-400">
           <Sparkles className="h-3.5 w-3.5" />
           示例报告预览 · vercel/swr
         </span>
         <Link
           href="/"
-          className="group inline-flex items-center gap-2 rounded-full bg-emerald-500 py-1.5 pl-4 pr-1.5 text-xs font-semibold text-slate-950 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.5)] transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-emerald-400 active:scale-[0.98]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-1.5 text-xs font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.98]"
         >
           测试我的仓库
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-950/15 transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:translate-x-0.5">
-            <ArrowRight className="h-3.5 w-3.5" />
-          </span>
+          <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </div>
 

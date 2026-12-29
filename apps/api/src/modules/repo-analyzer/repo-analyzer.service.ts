@@ -105,8 +105,8 @@ export class RepoAnalyzerService {
     emit(
       'metadata_gate',
       subpath
-        ? `正在核验 ${owner}/${repo}（子目录 ${subpath}）公开仓库元信息与体积门禁…`
-        : `正在核验 ${owner}/${repo} 公开仓库元信息与体积门禁…`,
+        ? `正在核验 ${owner}/${repo}（目录 ${subpath}）仓库信息…`
+        : `正在核验 ${owner}/${repo} 仓库信息…`,
     );
     const metadata = await this.githubClient.getRepoMetadata(owner, repo);
     const targetBranch = branch || metadata.defaultBranch;
@@ -119,7 +119,7 @@ export class RepoAnalyzerService {
     const cacheKey = `codegrill:repo:${owner}/${repo}@${commitSha}:${parsed.data.targetRole}${subpath ? `:${subpath}` : ''}`;
     const cached = await this.cache.get<RepoAnalysisResult>(cacheKey);
     if (cached) {
-      emit('extracting_ast', `命中缓存 ${commitSha.slice(0, 7)}，跳过重复拉取`, {
+      emit('extracting_ast', `已命中 ${commitSha.slice(0, 7)} 缓存，跳过重复拉取`, {
         cached: 'true',
         coreFiles: cached.indexedFiles.length,
       });
@@ -130,7 +130,7 @@ export class RepoAnalyzerService {
       };
     }
 
-    emit('fetching_tree', `正在拉取 ${targetBranch}@${commitSha.slice(0, 7)} 文件树…`);
+    emit('fetching_tree', `正在扫描 ${targetBranch}@${commitSha.slice(0, 7)} 目录结构…`);
     const rawTreeEntries = await this.githubClient.getRecursiveTree(owner, repo, commitSha);
     const treeEntries = subpath
       ? rawTreeEntries.filter((entry) => {
@@ -155,7 +155,7 @@ export class RepoAnalyzerService {
       : rawTreeEntries;
 
     const filtered = filterTreeFiles(treeEntries);
-    emit('filtering_noise', '已完成噪音目录、锁文件与二进制资源过滤', {
+    emit('filtering_noise', '已过滤构建产物、依赖与静态资源文件', {
       totalFiles: treeEntries.length,
       filteredFiles: filtered.filteredCount,
     });
@@ -167,7 +167,7 @@ export class RepoAnalyzerService {
       TOP_FILES_LIMIT,
     );
 
-    emit('scoring_and_graph', `正在并发读取 Top ${selectedFiles.length} 源码并构建 Import Graph…`, {
+    emit('scoring_and_graph', `正在读取 ${selectedFiles.length} 个核心源文件并梳理模块依赖…`, {
       selected: selectedFiles.length,
     });
 
@@ -274,7 +274,7 @@ export class RepoAnalyzerService {
       indexedFiles,
     });
 
-    emit('extracting_ast', `AST 骨架提取完成（${totalSymbols} 个符号，Repo Map ${estimatedTokens} tokens）`, {
+    emit('extracting_ast', `已提取 ${totalSymbols} 个关键函数与模块结构`, {
       symbols: totalSymbols,
       repoMapTokens: estimatedTokens,
     });

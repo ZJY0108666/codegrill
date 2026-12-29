@@ -82,7 +82,7 @@ export class GitHubClientService {
       if (response.status === 404) {
         throw new RepoAnalyzerError(
           ErrorCode.INVALID_REPO_URL,
-          '仓库不存在、路径错误或为私有仓库（v1.0 仅支持公开 GitHub 仓库）。',
+          '仓库不存在、路径错误，或当前为私有仓库（暂仅支持公开 GitHub 仓库）。',
           404,
         );
       }
@@ -94,7 +94,7 @@ export class GitHubClientService {
         if (response.status === 429 || remaining === '0') {
           throw new RepoAnalyzerError(
             ErrorCode.GITHUB_RATE_LIMITED,
-            'GitHub API 请求配额已耗尽，请稍后再试或配置服务端 GITHUB_TOKEN。',
+            'GitHub 接口访问配额暂时受限，请稍后片刻再试。',
             429,
             resetAt ? { resetAt } : undefined,
           );
@@ -145,7 +145,7 @@ export class GitHubClientService {
     if (data.private) {
       throw new RepoAnalyzerError(
         ErrorCode.INVALID_REPO_URL,
-        'v1.0 仅支持分析公开 GitHub 仓库。',
+        '暂仅支持分析公开 GitHub 仓库，请确认仓库可见性后重试。',
         403,
       );
     }

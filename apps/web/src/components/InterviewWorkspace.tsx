@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   SubmitAnswerRequestSchema,
+  type ApiErrorPayload,
   type CodeChallenge,
   type InterviewSessionState,
   type SseInterviewEvent,
@@ -37,6 +38,7 @@ import {
   appendCodePatch,
   composeStructuredAnswer,
 } from '../lib/answer-signals';
+import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../lib/labels';
 
 interface BrowserSpeechRecognitionResultItem {
@@ -323,7 +325,8 @@ export function InterviewWorkspace({
       });
 
       if (!response.ok || !response.body) {
-        setErrorMessage(`提交回答失败（HTTP ${response.status}），请稍后重试。`);
+        const errBody = (await response.json().catch(() => null)) as ApiErrorPayload | null;
+        setErrorMessage(formatApiError(errBody, response.status, '提交回答'));
         return;
       }
 
@@ -398,7 +401,7 @@ export function InterviewWorkspace({
         }
       }
     } catch {
-      setErrorMessage('流式连接中断，你的回答已保留，请确认后端服务运行后重试。');
+      setErrorMessage(formatNetworkError('stream'));
     } finally {
       setIsStreaming(false);
     }
@@ -426,15 +429,15 @@ export function InterviewWorkspace({
         method: 'POST',
       });
       if (!response.ok) {
-        const errBody = (await response.json().catch(() => null)) as { message?: string } | null;
-        setErrorMessage(errBody?.message || `提前交卷失败（HTTP ${response.status}），请稍后重试。`);
+        const errBody = (await response.json().catch(() => null)) as ApiErrorPayload | null;
+        setErrorMessage(formatApiError(errBody, response.status, '提前交卷'));
         return;
       }
       const updated = (await response.json()) as InterviewSessionState;
       setStageMessage('');
       onSessionUpdate(updated);
     } catch {
-      setErrorMessage('网络异常，提前交卷失败，请稍后重试。');
+      setErrorMessage(formatNetworkError('interview'));
     } finally {
       setIsFinishing(false);
     }
@@ -444,7 +447,7 @@ export function InterviewWorkspace({
 
   return (
     <div className="space-y-6">
-      <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
+      <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-100">
             <Terminal className="h-4 w-4 text-emerald-400" />
@@ -464,15 +467,11 @@ export function InterviewWorkspace({
           <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-slate-300">
             {STRICTNESS_LABELS[session.strictness]}
           </span>
-          <span
-            className={`rounded-md border px-2 py-0.5 font-sans ${
-              session.llmMode === 'live'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-            }`}
-          >
-            模式：{LLM_MODE_LABELS[session.llmMode]}
-          </span>
+          {session.llmMode === 'mock' && (
+            <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-sans text-amber-300">
+              {LLM_MODE_LABELS.mock}
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {answeredCount >= 1 && (
@@ -480,7 +479,7 @@ export function InterviewWorkspace({
               type="button"
               disabled={isStreaming || isFinishing}
               onClick={() => void handleFinishEarly()}
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 transition-all duration-300 hover:bg-emerald-500/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isFinishing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -501,11 +500,11 @@ export function InterviewWorkspace({
         </div>
       </div>
 
-      <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3">
+      <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-xl px-5 py-3">
         <div className="flex min-w-[200px] flex-1 items-center gap-3">
           <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
             <div
-              className="h-full rounded-full bg-emerald-400 transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]"
+              className="h-full rounded-full bg-zinc-200 transition-all duration-150"
               style={{
                 width: `${Math.max(8, Math.min(100, Math.round((session.currentTurn / session.maxTurns) * 100)))}%`,
               }}
@@ -550,7 +549,7 @@ export function InterviewWorkspace({
       {scoreToast && (
         <div
           role="status"
-          className="animate-spring-in flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 font-mono text-xs text-emerald-100 shadow-[0_12px_32px_-12px_rgba(16,185,129,0.45)]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-4 py-2.5 font-mono text-xs text-emerald-100"
         >
           <span className="inline-flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
@@ -562,7 +561,7 @@ export function InterviewWorkspace({
             )}
             <span className="text-slate-300">深度 {scoreToast.evaluation.depthScore}/5</span>
           </span>
-          <span className="rounded-full border border-white/[0.1] bg-[#090b0f]/70 px-2.5 py-0.5 text-[11px] text-slate-200">
+          <span className="rounded-full border border-white/[0.1] bg-[var(--bg-elevated)]/70 px-2.5 py-0.5 text-[11px] text-slate-200">
             {scoreToast.evaluation.action === 'follow_up' ? '触发连环深挖' : '切入下一维度'}
           </span>
         </div>
@@ -572,8 +571,8 @@ export function InterviewWorkspace({
         <button
           type="button"
           onClick={() => setMobileTab('chat')}
-          className={`flex-1 rounded-lg py-2 font-medium transition ${
-            mobileTab === 'chat' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+          className={`flex-1 rounded-lg py-2 font-medium transition-colors duration-150 ${
+            mobileTab === 'chat' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400'
           }`}
         >
           面试 ({session.currentTurn}/{session.maxTurns})
@@ -584,8 +583,8 @@ export function InterviewWorkspace({
             setMobileTab('code');
             setRightTab('evidence');
           }}
-          className={`flex-1 rounded-lg py-2 font-medium transition ${
-            mobileTab === 'code' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+          className={`flex-1 rounded-lg py-2 font-medium transition-colors duration-150 ${
+            mobileTab === 'code' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400'
           }`}
         >
           代码证据
@@ -596,8 +595,8 @@ export function InterviewWorkspace({
             setMobileTab('challenge');
             setRightTab('challenge');
           }}
-          className={`flex-1 rounded-lg py-2 font-medium transition ${
-            mobileTab === 'challenge' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+          className={`flex-1 rounded-lg py-2 font-medium transition-colors duration-150 ${
+            mobileTab === 'challenge' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400'
           }`}
         >
           代码实战
@@ -606,7 +605,7 @@ export function InterviewWorkspace({
 
       <div className="grid gap-6 lg:grid-cols-12">
         <div
-          className={`surface-card flex-col rounded-2xl lg:col-span-7 lg:flex ${
+          className={`surface-card flex-col rounded-xl lg:col-span-7 lg:flex ${
             mobileTab === 'chat' ? 'flex' : 'hidden'
           }`}
         >
@@ -620,8 +619,8 @@ export function InterviewWorkspace({
                   <div
                     className={`rounded-lg border p-4 transition ${
                       inspectedTurn?.turnIndex === turn.turnIndex
-                        ? 'border-emerald-500/40 bg-[#0b0e14]'
-                        : 'border-slate-800 bg-[#0b0e14]/70'
+                        ? 'border-emerald-500/40 bg-[var(--bg-elevated)]'
+                        : 'border-slate-800 bg-[var(--bg-elevated)]/70'
                     }`}
                   >
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
@@ -659,7 +658,7 @@ export function InterviewWorkspace({
                       </div>
 
                       {evaluation && (
-                        <div className="rounded border border-slate-800 bg-[#0b0e14] px-3 py-2 text-xs">
+                        <div className="rounded border border-slate-800 bg-[var(--bg-elevated)] px-3 py-2 text-xs">
                           <button
                             type="button"
                             onClick={() => toggleFeedback(turn.turnIndex)}
@@ -697,7 +696,7 @@ export function InterviewWorkspace({
                           {isOpen && (
                             <div className="mt-2.5 space-y-2.5 border-t border-white/[0.06] pt-2.5 text-[11px] leading-relaxed text-slate-300">
                               {evaluation.rubric && (
-                                <div className="space-y-2 rounded-lg border border-white/[0.06] bg-[#090b0f]/90 p-2.5">
+                                <div className="space-y-2 rounded-lg border border-white/[0.06] bg-[var(--bg-elevated)]/90 p-2.5">
                                   <div className="grid grid-cols-2 gap-x-4 gap-y-2">
                                     {[
                                       { label: '代码准确度', score: evaluation.rubric.accuracy },
@@ -771,7 +770,7 @@ export function InterviewWorkspace({
             })}
 
             {isStreaming && stageMessage && (
-              <div className="space-y-2.5 rounded-xl border border-emerald-500/25 bg-[#090b0f]/95 p-3.5 font-mono text-xs">
+              <div className="space-y-2.5 rounded-xl border border-emerald-500/25 bg-[var(--bg-elevated)]/95 p-3.5 font-mono text-xs">
                 <div className="flex items-center justify-between gap-2 text-emerald-200">
                   <div className="flex items-center gap-2">
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
@@ -817,7 +816,7 @@ export function InterviewWorkspace({
             )}
 
             {streamingText && (
-              <div className="rounded-lg border border-emerald-500/40 bg-[#0b0e14] p-4">
+              <div className="rounded-lg border border-emerald-500/40 bg-[var(--bg-elevated)] p-4">
                 <p className="mb-2 font-mono text-[11px] text-emerald-400">
                   面试官 · 第 {streamingTurnIndex ?? session.currentTurn + 1} 轮（流式追问中…）
                 </p>
@@ -859,7 +858,7 @@ export function InterviewWorkspace({
             )}
 
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex rounded-full border border-white/[0.08] bg-[#090b0f] p-0.5 text-[11px]">
+              <div className="inline-flex rounded-full border border-white/[0.08] bg-[var(--bg-elevated)] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setAnswerMode('free')}
@@ -920,7 +919,7 @@ export function InterviewWorkspace({
                     ? '输入最后一轮回答，提交后生成报告…'
                     : '输入你的实现思路、边界兜底或取舍…'
                 }
-                className="mb-2 w-full resize-none rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                className="mb-2 w-full resize-none rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             ) : (
               <div className="mb-2 space-y-2">
@@ -931,7 +930,7 @@ export function InterviewWorkspace({
                     setStructuredFields((prev) => ({ ...prev, core: e.target.value }))
                   }
                   placeholder="① 核心实现：关键函数/状态流转（可点右侧行号引用）"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
                 />
                 <input
                   type="text"
@@ -940,7 +939,7 @@ export function InterviewWorkspace({
                     setStructuredFields((prev) => ({ ...prev, edge: e.target.value }))
                   }
                   placeholder="② 边界与并发：超时、重试、锁、空值兜底"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
                 />
                 <input
                   type="text"
@@ -949,13 +948,13 @@ export function InterviewWorkspace({
                     setStructuredFields((prev) => ({ ...prev, tradeoff: e.target.value }))
                   }
                   placeholder="③ 取舍与量化：备选方案对比、复杂度/命中率/P95"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
                 />
               </div>
             )}
 
             {showPatchEditor && (
-              <div className="mb-2.5 rounded-xl border border-emerald-500/25 bg-[#090b0f] p-2.5">
+              <div className="mb-2.5 rounded-xl border border-emerald-500/25 bg-[var(--bg-elevated)] p-2.5">
                 <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] text-emerald-300">
                   <span>改写代码补丁（支持 Tab 缩进，随回答一并评审）</span>
                   <button
@@ -1089,7 +1088,7 @@ export function InterviewWorkspace({
             <button
               type="submit"
               disabled={isStreaming}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 shadow-[0_8px_20px_-8px_rgba(16,185,129,0.5)] transition hover:bg-emerald-400 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-100 px-4 py-2.5 text-sm font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isStreaming ? (
                 <>
@@ -1115,10 +1114,10 @@ export function InterviewWorkspace({
             <button
               type="button"
               onClick={() => setRightTab('evidence')}
-              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition-colors duration-150 ${
                 rightTab === 'evidence'
-                  ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-white/[0.10] text-zinc-50 ring-1 ring-white/[0.14]'
+                  : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <Code2 className="h-3.5 w-3.5" />
@@ -1127,10 +1126,10 @@ export function InterviewWorkspace({
             <button
               type="button"
               onClick={() => setRightTab('challenge')}
-              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition-colors duration-150 ${
                 rightTab === 'challenge'
-                  ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-white/[0.10] text-zinc-50 ring-1 ring-white/[0.14]'
+                  : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <Zap className="h-3.5 w-3.5" />

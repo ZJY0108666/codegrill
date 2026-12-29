@@ -1,0 +1,47 @@
+import { ErrorCode, type ApiErrorPayload } from '@codegrill/shared';
+
+export type ErrorContext = 'interview' | 'analyze' | 'history' | 'session' | 'stream' | 'share';
+
+const INTERNAL_LEAK_REGEX =
+  /pnpm\s+dev|localhost:\d+|127\.0\.0\.1|GITHUB_TOKEN|NEXT_PUBLIC_|启动后端|后端服务|Repo Map/i;
+
+const VERSION_TAG_REGEX = /\bv\d+\.\d+\s*/gi;
+
+export function sanitizeErrorMessage(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (INTERNAL_LEAK_REGEX.test(trimmed)) {
+    return '服务暂时遇到异常，请稍后重试。';
+  }
+  return trimmed.replace(VERSION_TAG_REGEX, '').trim();
+}
+
+export function formatNetworkError(context: ErrorContext = 'interview'): string {
+  if (context === 'stream') {
+    return '连接意外中断，你的回答已保留，请点击重试继续。';
+  }
+  if (context === 'share') {
+    return '无法连接到服务，请检查网络后重试。';
+  }
+  return '服务暂时不可达，请检查网络连接后重试。';
+}
+
+export function formatApiError(
+  payload: Pick<ApiErrorPayload, 'code' | 'message'> | null | undefined,
+  httpStatus: number,
+  fallbackAction = '请求处理',
+): string {
+  if (payload?.code === ErrorCode.GITHUB_RATE_LIMITED) {
+    return 'GitHub 访问配额暂时受限，请稍等片刻后重试。';
+  }
+  if (payload?.code === ErrorCode.QUOTA_EXCEEDED) {
+    return sanitizeErrorMessage(payload.message) || '今日使用次数已达上限，请明天再来。';
+  }
+  if (payload?.code === ErrorCode.NOT_FOUND || httpStatus === 404) {
+    return sanitizeErrorMessage(payload?.message ?? '') || '未找到对应内容或会话已过期。';
+  }
+
+  const cleaned = payload?.message ? sanitizeErrorMessage(payload.message) : '';
+  if (cleaned) return cleaned;
+  return `${fallbackAction}失败（HTTP ${httpStatus}），请稍后重试。`;
+}

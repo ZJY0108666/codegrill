@@ -2,16 +2,18 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import type { InterviewSessionSummary } from '@codegrill/shared';
+import type { ApiErrorPayload, InterviewSessionSummary } from '@codegrill/shared';
 import {
   AlertCircle,
   ArrowRight,
   History,
   Loader2,
+  RotateCcw,
   Search,
   TrendingUp,
 } from 'lucide-react';
 import { getClientHeaders } from '../../lib/client-id';
+import { formatApiError, formatNetworkError } from '../../lib/error-messages';
 import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../../lib/labels';
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
@@ -21,18 +23,21 @@ export default function HistoryPage() {
   const [repoQuery, setRepoQuery] = useState('');
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState('');
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     let active = true;
     async function load() {
       setStatus('loading');
+      setErrorMessage('');
       try {
         const res = await fetch(`${API_BASE_URL}/api/interviews`, {
           headers: { ...getClientHeaders() },
         });
         if (!res.ok) {
+          const errBody = (await res.json().catch(() => null)) as ApiErrorPayload | null;
           if (!active) return;
-          setErrorMessage(`加载历史记录失败（HTTP ${res.status}）`);
+          setErrorMessage(formatApiError(errBody, res.status, '加载历史记录'));
           setStatus('error');
           return;
         }
@@ -42,7 +47,7 @@ export default function HistoryPage() {
         setStatus('ready');
       } catch {
         if (!active) return;
-        setErrorMessage(`无法连接到 API 服务（${API_BASE_URL}），请先启动后端服务。`);
+        setErrorMessage(formatNetworkError('history'));
         setStatus('error');
       }
     }
@@ -50,7 +55,7 @@ export default function HistoryPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [retryTick]);
 
   const filtered = useMemo(() => {
     const q = repoQuery.trim().toLowerCase();
@@ -79,47 +84,57 @@ export default function HistoryPage() {
     <main className="mx-auto max-w-5xl px-6 pb-20 pt-10">
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="inline-flex items-center gap-2.5 text-2xl font-semibold tracking-tight text-white">
-            <History className="h-5 w-5 text-emerald-400" />
+          <h1 className="inline-flex items-center gap-2.5 text-2xl font-semibold tracking-tight text-zinc-50">
+            <History className="h-5 w-5 text-zinc-400" />
             面试历史与二刷对比
           </h1>
-          <p className="mt-1.5 text-sm text-slate-400">
+          <p className="mt-1.5 text-sm text-zinc-400">
             自动记录本机历史会话，同仓库二刷展示分差。
           </p>
         </div>
       </div>
 
-      <div className="surface-card mb-6 flex items-center gap-2.5 rounded-2xl px-4 py-3">
-        <Search className="h-4 w-4 shrink-0 text-slate-500" />
+      <div className="surface-card mb-6 flex items-center gap-2.5 rounded-xl px-4 py-3">
+        <Search className="h-4 w-4 shrink-0 text-zinc-500" />
         <input
           type="text"
           value={repoQuery}
           onChange={(e) => setRepoQuery(e.target.value)}
           placeholder="搜索仓库名…"
-          className="w-full bg-transparent text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none"
+          className="w-full bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
         />
       </div>
 
       {status === 'loading' && (
-        <div className="surface-card flex items-center justify-center rounded-2xl py-20 text-sm text-slate-400">
-          <Loader2 className="mr-2 h-5 w-5 animate-spin text-emerald-400" />
+        <div className="surface-card flex items-center justify-center rounded-xl py-20 text-sm text-zinc-400">
+          <Loader2 className="mr-2 h-5 w-5 animate-spin text-zinc-400" />
           加载历史记录中…
         </div>
       )}
 
       {status === 'error' && (
-        <div className="flex items-center gap-2 rounded-2xl border border-rose-500/35 bg-rose-500/10 p-5 text-sm text-rose-200">
-          <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-          {errorMessage}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-200">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRetryTick((prev) => prev + 1)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-100 transition-colors duration-150 hover:bg-red-500/20"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            重试
+          </button>
         </div>
       )}
 
       {status === 'ready' && filtered.length === 0 && (
-        <div className="surface-card rounded-2xl py-20 text-center">
-          <p className="text-sm text-slate-400">暂无匹配的模拟面试记录</p>
+        <div className="surface-card rounded-xl py-20 text-center">
+          <p className="text-sm text-zinc-400">暂无匹配的模拟面试记录</p>
           <Link
             href="/"
-            className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-semibold text-slate-950 shadow-[0_8px_20px_-8px_rgba(16,185,129,0.55)] transition hover:bg-emerald-400 active:scale-[0.985]"
+            className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-5 py-2.5 text-xs font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.985]"
           >
             发起第一场模拟面试
             <ArrowRight className="h-3.5 w-3.5" />
@@ -135,42 +150,43 @@ export default function HistoryPage() {
               <Link
                 key={item.id}
                 href={`/sessions/${item.id}`}
-                className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5 transition hover:-translate-y-0.5 hover:border-emerald-500/40"
+                className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-xl p-5 transition-colors duration-150 hover:border-white/[0.16] hover:bg-[var(--bg-elevated)]"
               >
                 <div>
                   <div className="flex flex-wrap items-center gap-2 font-mono text-sm">
-                    <span className="font-medium text-slate-100">
+                    <span className="font-medium text-zinc-100">
                       {item.owner}/{item.repo}
                     </span>
-                    <span className="rounded-md border border-white/[0.08] bg-[#090b0f] px-1.5 py-0.5 text-[10px] text-slate-400">
+                    <span className="rounded-md border border-white/[0.08] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-zinc-400">
                       {item.commitSha.slice(0, 7)}
                     </span>
-                    <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-slate-300">
+                    <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-zinc-300">
                       {ROLE_LABELS[item.targetRole]}
                     </span>
-                    <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-sans text-[11px] text-emerald-300">
+                    <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-zinc-300">
                       {STRICTNESS_LABELS[item.strictness]}
                     </span>
                   </div>
-                  <p className="tabular-nums-text mt-1.5 font-mono text-xs text-slate-500">
+                  <p className="tabular-nums-text mt-1.5 font-mono text-xs text-zinc-500">
                     {new Date(item.createdAt).toLocaleString('zh-CN')} · 进度 {item.currentTurn}/
-                    {item.maxTurns} 轮 · {LLM_MODE_LABELS[item.llmMode]}
+                    {item.maxTurns} 轮
+                    {item.llmMode === 'mock' ? ` · ${LLM_MODE_LABELS.mock}` : ''}
                   </p>
                 </div>
 
                 <div className="flex items-center gap-3 font-mono text-xs">
                   {item.overallScore !== undefined ? (
                     <div className="tabular-nums-text flex items-center gap-2">
-                      <span className="text-lg font-semibold text-emerald-400">
+                      <span className="text-lg font-semibold text-zinc-100">
                         {item.overallScore}
                       </span>
-                      <span className="text-slate-500">/100</span>
+                      <span className="text-zinc-500">/100</span>
                       {delta !== undefined && (
                         <span
                           className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] ${
                             delta >= 0
                               ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-300'
+                              : 'bg-red-500/15 text-red-300'
                           }`}
                         >
                           <TrendingUp className="h-3 w-3" />
@@ -183,7 +199,7 @@ export default function HistoryPage() {
                       进行中
                     </span>
                   )}
-                  <ArrowRight className="h-4 w-4 text-slate-500" />
+                  <ArrowRight className="h-4 w-4 text-zinc-500" />
                 </div>
               </Link>
             );

@@ -4,9 +4,30 @@ const config: Config = {
   content: ['./src/**/*.{ts,tsx}'],
   theme: {
     extend: {
+      colors: {
+        canvas: 'var(--bg-canvas)',
+        surface: 'var(--bg-surface)',
+        elevated: 'var(--bg-elevated)',
+        hover: 'var(--bg-hover)',
+        subtle: 'var(--border-subtle)',
+        strong: 'var(--border-strong)',
+        primary: 'var(--text-primary)',
+        secondary: 'var(--text-secondary)',
+        muted: 'var(--text-muted)',
+        accent: {
+          DEFAULT: 'var(--accent-primary)',
+          fg: 'var(--accent-primary-fg)',
+          focus: 'var(--accent-focus)',
+        },
+        status: {
+          success: 'var(--status-success)',
+          warning: 'var(--status-warning)',
+          danger: 'var(--status-danger)',
+        },
+      },
       fontFamily: {
         sans: [
-          '"Plus Jakarta Sans"',
+          'var(--font-geist-sans)',
           '"PingFang SC"',
           '"Hiragino Sans GB"',
           '"Microsoft YaHei UI"',
@@ -15,9 +36,8 @@ const config: Config = {
           'sans-serif',
         ],
         mono: [
-          '"JetBrains Mono"',
+          'var(--font-geist-mono)',
           '"Cascadia Code"',
-          '"Fira Code"',
           'ui-monospace',
           'SFMono-Regular',
           'Menlo',

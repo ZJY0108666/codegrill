@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   CreateInterviewRequestSchema,
-  REPO_LIMITS,
   type ApiErrorPayload,
   type InterviewJobStage,
   type InterviewRounds,
@@ -20,17 +19,14 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
-  FileCode2,
-  GitBranch,
   Loader2,
   Network,
   Play,
-  ShieldCheck,
-  Sparkles,
+  RotateCcw,
 } from 'lucide-react';
 import { getClientHeaders } from '../lib/client-id';
+import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { ROLE_LABELS } from '../lib/labels';
-import { SpotlightShell } from '../components/SpotlightShell';
 
 const SAMPLE_REPOS: Array<{
   label: string;
@@ -50,15 +46,15 @@ const SAMPLE_REPOS: Array<{
   },
   {
     label: 'pallets/flask',
-    tag: 'Python 后端',
+    tag: 'Python',
     dotClass: 'bg-amber-400',
     url: 'https://github.com/pallets/flask',
     role: 'backend',
-    jd: '负责 Web 后端服务开发与框架维护，熟悉 HTTP 路由调度、中间件机制、上下文管理及异常边界处理。',
+    jd: '负责 Web 服务开发与框架维护，熟悉 HTTP 路由调度、中间件机制、上下文管理及异常边界处理。',
   },
   {
     label: 'gin-gonic/gin',
-    tag: 'Go 后端',
+    tag: 'Go',
     dotClass: 'bg-cyan-400',
     url: 'https://github.com/gin-gonic/gin',
     role: 'backend',
@@ -66,52 +62,47 @@ const SAMPLE_REPOS: Array<{
   },
   {
     label: 'dtolnay/anyhow',
-    tag: 'Rust 后端',
+    tag: 'Rust',
     dotClass: 'bg-orange-400',
     url: 'https://github.com/dtolnay/anyhow',
     role: 'backend',
-    jd: '负责 Rust 基础库与高可靠后端服务研发，深入理解错误处理、Trait 抽象、内存布局与零成本封装。',
+    jd: '负责 Rust 基础库与高可靠服务研发，深入理解错误处理、Trait 抽象、内存布局与零成本封装。',
+  },
+];
+
+const JD_PRESETS: Array<{ label: string; role: TargetRole; jd: string }> = [
+  {
+    label: '前端架构',
+    role: 'frontend',
+    jd: '负责 Web 前端核心模块架构设计与性能优化，深入理解 TypeScript、React 状态管理、异步请求调度、缓存一致性与异常兜底。',
+  },
+  {
+    label: '后端并发',
+    role: 'backend',
+    jd: '负责高可靠 API 与核心服务研发，熟悉并发控制、超时重试与熔断降级、缓存一致性、数据结构复杂度与可观测性设计。',
+  },
+  {
+    label: '全栈工程',
+    role: 'fullstack',
+    jd: '负责端到端业务与工程链路交付，熟悉前后端接口契约设计、流式交互、数据库事务可靠性、输入校验与安全边界防护。',
   },
 ];
 
 const STRICTNESS_OPTIONS: Array<{ value: InterviewStrictness; label: string; hint: string }> = [
-  { value: 'gentle', label: '引导型', hint: '友好启发' },
-  { value: 'standard', label: '常规技术面', hint: '标准深挖' },
-  { value: 'pressure', label: '压力深挖型', hint: '直戳漏洞' },
+  { value: 'gentle', label: '引导', hint: '友好启发，先帮你搭起表达框架' },
+  { value: 'standard', label: '常规', hint: '标准技术面，兼顾实现与边界' },
+  { value: 'pressure', label: '压力', hint: '直戳漏洞，连环深挖取舍与量化' },
 ];
 
 const ROUND_OPTIONS: InterviewRounds[] = [4, 6, 8];
 
-const PIPELINE_STEPS = [
-  {
-    step: '01',
-    title: '仓库校验',
-    desc: `仅访问公开 GitHub 仓库（≤ ${REPO_LIMITS.maxSizeKb / 1024}MB、≤ ${REPO_LIMITS.maxFiles.toLocaleString()} 文件），支持子目录。`,
-  },
-  {
-    step: '02',
-    title: '代码索引',
-    desc: '自动过滤噪音，按依赖权重与 JD 筛选核心文件并提取骨架。',
-  },
-  {
-    step: '03',
-    title: '逐行追问',
-    desc: '围绕真实函数与行号连环深挖，支持语音口述与随时交卷。',
-  },
-  {
-    step: '04',
-    title: '诊断与改写',
-    desc: '输出五维雷达评分、盲区归因、中英 STAR 简历改写与弱项重练。',
-  },
-];
-
 const STAGE_LABELS: Record<InterviewJobStage, string> = {
-  metadata_gate: '1. 元数据与体积门禁',
-  fetching_tree: '2. 拉取 Git Trees',
-  filtering_noise: '3. 噪音资源过滤',
-  scoring_and_graph: '4. Import Graph 与打分',
-  extracting_ast: '5. AST 骨架与裁剪',
-  generating_first_turn: '6. 生成第 1 轮追问',
+  metadata_gate: '1. 核验仓库信息',
+  fetching_tree: '2. 扫描目录结构',
+  filtering_noise: '3. 过滤构建与依赖文件',
+  scoring_and_graph: '4. 识别核心业务模块',
+  extracting_ast: '5. 分析关键函数与调用关系',
+  generating_first_turn: '6. 生成第 1 轮面试题',
 };
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
@@ -122,6 +113,15 @@ interface JobProgressItem {
   elapsedMs: number;
 }
 
+interface StartOverride {
+  repoUrl: string;
+  targetRole: TargetRole;
+  jdText: string;
+  strictness?: InterviewStrictness;
+  maxTurns?: InterviewRounds;
+  focusNote?: string;
+}
+
 export default function HomePage() {
   const router = useRouter();
   const [repoUrl, setRepoUrl] = useState('');
@@ -129,23 +129,24 @@ export default function HomePage() {
   const [strictness, setStrictness] = useState<InterviewStrictness>('standard');
   const [maxTurns, setMaxTurns] = useState<InterviewRounds>(6);
   const [focusNote, setFocusNote] = useState('');
+  const [showFocusNote, setShowFocusNote] = useState(false);
   const [jdText, setJdText] = useState('');
   const [status, setStatus] = useState<
     'idle' | 'loading-interview' | 'loading-analyze' | 'success' | 'error'
   >('idle');
+  const [lastAction, setLastAction] = useState<'interview' | 'analyze' | null>(null);
   const [jobProgress, setJobProgress] = useState<JobProgressItem[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
   const [result, setResult] = useState<RepoAnalysisResult | null>(null);
-  const [showRepoMap, setShowRepoMap] = useState(false);
 
-  const validateInput = () => {
+  const validateInput = (override?: StartOverride) => {
     const parsed = CreateInterviewRequestSchema.safeParse({
-      repoUrl,
-      targetRole,
-      strictness,
-      maxTurns,
-      focusNote,
-      jdText,
+      repoUrl: override?.repoUrl ?? repoUrl,
+      targetRole: override?.targetRole ?? targetRole,
+      strictness: override?.strictness ?? strictness,
+      maxTurns: override?.maxTurns ?? maxTurns,
+      focusNote: override?.focusNote ?? focusNote,
+      jdText: override?.jdText ?? jdText,
     });
     if (!parsed.success) {
       setStatus('error');
@@ -156,8 +157,9 @@ export default function HomePage() {
     return parsed.data;
   };
 
-  const startInterview = async () => {
-    const data = validateInput();
+  const startInterview = async (override?: StartOverride) => {
+    setLastAction('interview');
+    const data = validateInput(override);
     if (!data) return;
 
     setStatus('loading-interview');
@@ -178,9 +180,7 @@ export default function HomePage() {
       if (!createRes.ok) {
         const errBody = (await createRes.json().catch(() => null)) as ApiErrorPayload | null;
         setStatus('error');
-        setErrorMessage(
-          errBody?.message || `创建解析任务失败（HTTP ${createRes.status}），请稍后重试。`,
-        );
+        setErrorMessage(formatApiError(errBody, createRes.status, '创建面试任务'));
         return;
       }
 
@@ -188,7 +188,7 @@ export default function HomePage() {
       const streamRes = await fetch(`${API_BASE_URL}/api/interviews/jobs/${jobId}/stream`);
       if (!streamRes.ok || !streamRes.body) {
         setStatus('error');
-        setErrorMessage('无法订阅异步解析进度流，请稍后重试。');
+        setErrorMessage('无法订阅解析进度，请稍后重试。');
         return;
       }
 
@@ -226,16 +226,16 @@ export default function HomePage() {
             return;
           } else if (evt.type === 'job_error') {
             setStatus('error');
-            setErrorMessage(evt.message);
+            setErrorMessage(
+              formatApiError({ code: evt.code as ApiErrorPayload['code'], message: evt.message }, 500, '解析仓库'),
+            );
             return;
           }
         }
       }
     } catch {
       setStatus('error');
-      setErrorMessage(
-        `无法连接到本地 API（${API_BASE_URL}）。请先运行 pnpm dev:api 启动后端服务后重试。`,
-      );
+      setErrorMessage(formatNetworkError('interview'));
     }
   };
 
@@ -245,6 +245,7 @@ export default function HomePage() {
   };
 
   const handleAnalyzeOnly = async () => {
+    setLastAction('analyze');
     const data = validateInput();
     if (!data) return;
 
@@ -266,21 +267,16 @@ export default function HomePage() {
       if (!response.ok) {
         const errBody = (await response.json().catch(() => null)) as ApiErrorPayload | null;
         setStatus('error');
-        setErrorMessage(
-          errBody?.message || `解析请求失败（HTTP ${response.status}），请确认后端服务状态。`,
-        );
+        setErrorMessage(formatApiError(errBody, response.status, '预览代码索引'));
         return;
       }
 
       const analyzed = (await response.json()) as RepoAnalysisResult;
       setResult(analyzed);
       setStatus('success');
-      setShowRepoMap(false);
     } catch {
       setStatus('error');
-      setErrorMessage(
-        `无法连接到本地解析 API（${API_BASE_URL}）。请先运行 pnpm dev:api 启动后端服务后重试。`,
-      );
+      setErrorMessage(formatNetworkError('analyze'));
     }
   };
 
@@ -293,348 +289,368 @@ export default function HomePage() {
     setResult(null);
   };
 
+  const handleQuickStartSample = (sample: (typeof SAMPLE_REPOS)[number]) => {
+    applySample(sample);
+    void startInterview({
+      repoUrl: sample.url,
+      targetRole: sample.role,
+      jdText: sample.jd,
+      strictness,
+      maxTurns,
+      focusNote,
+    });
+  };
+
+  const handleRetry = () => {
+    if (lastAction === 'analyze') {
+      void handleAnalyzeOnly();
+    } else {
+      void startInterview();
+    }
+  };
+
   const isLoading = status === 'loading-interview' || status === 'loading-analyze';
+  const focusVisible = showFocusNote || focusNote.trim().length > 0;
 
   return (
-    <main className="mx-auto max-w-6xl px-6 pb-20 pt-10">
-      <section className="mb-10 max-w-3xl">
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
-            <Sparkles className="h-3 w-3" />
-            v3.1 · 6 大主流语言 · 源码拷打 + 浏览器实战沙箱
-          </div>
+    <main className="mx-auto max-w-4xl px-4 pb-16 pt-10 sm:px-6 sm:pt-14">
+      <section className="mx-auto mb-8 max-w-2xl text-center">
+        <h1 className="text-2xl font-semibold leading-[1.2] tracking-tight text-zinc-50 sm:text-4xl">
+          针对你的真实代码，来一场硬核模拟面试
+        </h1>
+        <p className="mt-3 text-sm leading-relaxed text-zinc-400">
+          粘贴 GitHub 仓库与目标 JD，逐行定位核心实现，输出盲区诊断与简历 STAR 改写。{' '}
           <Link
             href="/demo"
-            className="font-mono text-xs text-slate-400 transition hover:text-emerald-300"
+            className="inline-flex items-center font-medium text-zinc-200 underline decoration-white/25 underline-offset-4 transition-colors duration-150 hover:text-white hover:decoration-white/60"
           >
             查看示例报告 →
           </Link>
-        </div>
-        <h1 className="text-3xl font-semibold leading-[1.15] tracking-tight text-white sm:text-5xl">
-          盯住你的真实代码，进行一场硬核模拟面试
-        </h1>
-        <p className="mt-4 max-w-2xl text-sm leading-relaxed text-slate-400 sm:text-base">
-          粘贴公开 GitHub 仓库与目标 JD，基于真实代码逐行追问，生成盲区诊断与简历 STAR 建议。
         </p>
       </section>
 
-      <section className="grid gap-8 lg:grid-cols-12">
-        <SpotlightShell className="lg:col-span-7" innerClassName="p-6 sm:p-7">
-        <form onSubmit={handleStartInterview}>
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-4">
-            <h2 className="flex items-center gap-2 text-base font-medium text-slate-100">
-              <GitBranch className="h-4 w-4 text-emerald-400" />
-              配置你的模拟面试
-            </h2>
-          </div>
-
-          <div className="mb-5">
-            <p className="mb-2 text-[11px] font-medium text-slate-400">示例仓库</p>
-            <div className="flex flex-wrap gap-2">
-              {SAMPLE_REPOS.map((sample) => {
-                const isSelected = repoUrl === sample.url;
-                return (
-                  <button
-                    key={sample.url}
-                    type="button"
-                    onClick={() => applySample(sample)}
-                    className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 font-mono text-xs transition active:scale-[0.985] ${
-                      isSelected
-                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                        : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-white'
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${sample.dotClass}`} />
-                    <span>{sample.label}</span>
-                    <span className="text-[10px] text-slate-500">{sample.tag}</span>
-                  </button>
-                );
-              })}
+      <section className="mx-auto max-w-2xl">
+        <div className="surface-card rounded-xl p-5 sm:p-6">
+          <form onSubmit={handleStartInterview}>
+            <div className="mb-4">
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300" htmlFor="repoUrl">
+                GitHub 仓库链接
+              </label>
+              <input
+                id="repoUrl"
+                type="url"
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+                placeholder="https://github.com/owner/repo 或 .../tree/main/packages/core"
+                className="w-full rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2.5 font-mono text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors duration-150 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20"
+              />
             </div>
-          </div>
 
-          <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="repoUrl">
-            GitHub 仓库链接
-          </label>
-          <input
-            id="repoUrl"
-            type="url"
-            value={repoUrl}
-            onChange={(e) => setRepoUrl(e.target.value)}
-            placeholder="https://github.com/owner/repo 或 .../tree/main/packages/core"
-            className="mb-5 w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 font-mono text-sm text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-          />
-
-          <div className="mb-5 grid gap-4 sm:grid-cols-2">
-            <div>
-              <span className="mb-1.5 block text-xs font-medium text-slate-300">目标方向</span>
-              <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-[#090b0f] p-1">
-                {(['frontend', 'backend', 'fullstack'] as const).map((role) => (
-                  <button
-                    key={role}
-                    type="button"
-                    onClick={() => setTargetRole(role)}
-                    className={`rounded-lg px-2 py-1.5 text-xs font-medium transition active:scale-[0.985] ${
-                      targetRole === role
-                        ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
-                        : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
-                    }`}
-                  >
-                    {ROLE_LABELS[role]}
-                  </button>
-                ))}
+            <div className="mb-4">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-medium text-zinc-300" htmlFor="jdText">
+                  目标岗位 JD
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {JD_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setTargetRole(preset.role);
+                        setJdText(preset.jd);
+                        setErrorMessage('');
+                        if (status === 'error') setStatus('idle');
+                      }}
+                      className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-400 transition-colors duration-150 hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-zinc-100"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <textarea
+                id="jdText"
+                rows={3}
+                value={jdText}
+                onChange={(e) => setJdText(e.target.value)}
+                placeholder="粘贴岗位职责与要求，或点右上角套用常见岗位模板…"
+                className="w-full resize-none rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 transition-colors duration-150 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20"
+              />
+              <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-zinc-500">
+                <span>
+                  {jdText.trim().length > 0 && jdText.trim().length < 20 ? (
+                    <span className="text-amber-300">还差 {20 - jdText.trim().length} 字</span>
+                  ) : null}
+                </span>
+                <span className={`tabular-nums-text ${jdText.length > 7600 ? 'text-amber-300' : ''}`}>
+                  {jdText.length} / 8000
+                </span>
               </div>
             </div>
 
-            <div>
-              <span className="mb-1.5 block text-xs font-medium text-slate-300">面试轮数</span>
-              <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-[#090b0f] p-1">
-                {ROUND_OPTIONS.map((rounds) => (
-                  <button
-                    key={rounds}
-                    type="button"
-                    onClick={() => setMaxTurns(rounds)}
-                    className={`tabular-nums-text rounded-lg px-2 py-1.5 font-mono text-xs font-medium transition active:scale-[0.985] ${
-                      maxTurns === rounds
-                        ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
-                        : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
-                    }`}
-                  >
-                    {rounds} 轮
-                  </button>
-                ))}
+            <div className="mb-4 grid gap-3 sm:grid-cols-3">
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-zinc-400">方向</span>
+                <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-1">
+                  {(['frontend', 'backend', 'fullstack'] as const).map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => setTargetRole(role)}
+                      className={`rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                        targetRole === role
+                          ? 'bg-white/[0.10] text-zinc-50 ring-1 ring-white/[0.14]'
+                          : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                      }`}
+                    >
+                      {ROLE_LABELS[role].replace('开发', '')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-zinc-400">轮数</span>
+                <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-1">
+                  {ROUND_OPTIONS.map((rounds) => (
+                    <button
+                      key={rounds}
+                      type="button"
+                      onClick={() => setMaxTurns(rounds)}
+                      className={`tabular-nums-text rounded-md px-1.5 py-1.5 font-mono text-xs font-medium transition-colors duration-150 ${
+                        maxTurns === rounds
+                          ? 'bg-white/[0.10] text-zinc-50 ring-1 ring-white/[0.14]'
+                          : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                      }`}
+                    >
+                      {rounds}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-zinc-400">风格</span>
+                <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-1">
+                  {STRICTNESS_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      title={opt.hint}
+                      onClick={() => setStrictness(opt.value)}
+                      className={`rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                        strictness === opt.value
+                          ? 'bg-white/[0.10] text-zinc-50 ring-1 ring-white/[0.14]'
+                          : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="mb-5">
-            <span className="mb-1.5 block text-xs font-medium text-slate-300">面试严格度</span>
-            <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.06] bg-[#090b0f] p-1">
-              {STRICTNESS_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setStrictness(opt.value)}
-                  className={`rounded-lg px-2.5 py-2 text-left transition active:scale-[0.985] ${
-                    strictness === opt.value
-                      ? 'bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/35'
-                      : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
-                  }`}
-                >
-                  <div className="text-xs font-medium">{opt.label}</div>
-                  <div
-                    className={`mt-0.5 text-[10px] ${
-                      strictness === opt.value ? 'text-emerald-300/75' : 'text-slate-500'
-                    }`}
-                  >
-                    {opt.hint}
-                  </div>
-                </button>
-              ))}
+            <div className="mb-5">
+              <button
+                type="button"
+                onClick={() => setShowFocusNote((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-xs text-zinc-400 transition-colors duration-150 hover:text-zinc-200"
+              >
+                {focusVisible ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                指定我重点负责的模块（选填）
+              </button>
+              {focusVisible && (
+                <input
+                  id="focusNote"
+                  type="text"
+                  maxLength={500}
+                  value={focusNote}
+                  onChange={(e) => setFocusNote(e.target.value)}
+                  placeholder="例如：我主要负责缓存与鉴权模块，请重点追问并发一致性"
+                  className="mt-2 w-full rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors duration-150 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20"
+                />
+              )}
             </div>
-          </div>
 
-          <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="jdText">
-            目标岗位 JD
-          </label>
-          <textarea
-            id="jdText"
-            rows={4}
-            value={jdText}
-            onChange={(e) => setJdText(e.target.value)}
-            placeholder="粘贴岗位职责与任职要求…"
-            className="mb-1.5 w-full resize-none rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-          />
-          <div className="mb-5 flex items-center justify-between font-mono text-[11px] text-slate-500">
-            <span>
-              {jdText.trim().length > 0 && jdText.trim().length < 20 ? (
-                <span className="text-amber-300">还差 {20 - jdText.trim().length} 字</span>
-              ) : null}
-            </span>
-            <span className={`tabular-nums-text ${jdText.length > 7600 ? 'text-amber-300' : ''}`}>
-              {jdText.length} / 8000
-            </span>
-          </div>
-
-          <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="focusNote">
-            重点考察方向（选填）
-          </label>
-          <input
-            id="focusNote"
-            type="text"
-            maxLength={500}
-            value={focusNote}
-            onChange={(e) => setFocusNote(e.target.value)}
-            placeholder="例如：我主要负责缓存与鉴权模块，请重点追问并发一致性"
-            className="mb-6 w-full rounded-xl border border-white/[0.08] bg-[#090b0f]/90 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 transition focus:border-emerald-500/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-          />
-
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="group inline-flex flex-1 items-center justify-between gap-3 rounded-full bg-emerald-500 py-2 pl-6 pr-2 text-sm font-semibold text-slate-950 shadow-[0_10px_28px_-10px_rgba(16,185,129,0.65)] transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-emerald-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <span>
-                {status === 'loading-interview'
-                  ? '异步解析中（见下方实时进度）…'
-                  : `开始 ${maxTurns} 轮模拟面试`}
-              </span>
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-950/15 transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:-translate-y-0.5 group-hover:translate-x-0.5">
+            <div className="flex flex-col gap-2.5 sm:flex-row">
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-zinc-100 px-5 py-2.5 text-sm font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+              >
                 {status === 'loading-interview' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <Play className="h-3.5 w-3.5 fill-current" />
                 )}
-              </span>
-            </button>
-            <button
-              type="button"
-              disabled={isLoading}
-              onClick={() => void handleAnalyzeOnly()}
-              className="inline-flex items-center justify-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.04] px-6 py-2.5 text-sm font-medium text-slate-200 transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] hover:bg-white/[0.08] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {status === 'loading-analyze' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Code2 className="h-4 w-4" />
-              )}
-              仅静态解析
-            </button>
-          </div>
+                <span>
+                  {status === 'loading-interview'
+                    ? '正在解析仓库并准备首轮问题…'
+                    : `开始 ${maxTurns} 轮模拟面试`}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => void handleAnalyzeOnly()}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/[0.1] bg-white/[0.03] px-4 py-2.5 text-sm font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {status === 'loading-analyze' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Code2 className="h-4 w-4" />
+                )}
+                预览代码索引
+              </button>
+            </div>
 
-          {status === 'loading-interview' && jobProgress.length > 0 && (
-            <div className="mt-5 space-y-2.5 rounded-xl border border-white/[0.08] bg-[#090b0f]/90 p-4 font-mono text-xs">
-              {jobProgress.map((item, idx) => {
-                const isLast = idx === jobProgress.length - 1;
-                return (
-                  <div key={item.stage} className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-2.5">
-                      {isLast ? (
-                        <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
-                      ) : (
-                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                      )}
-                      <div>
-                        <span className="text-slate-200">{STAGE_LABELS[item.stage]}</span>
-                        <p className="mt-0.5 text-[11px] text-slate-500">{item.message}</p>
+            {status === 'loading-interview' && jobProgress.length > 0 && (
+              <div className="mt-4 space-y-2.5 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-4 font-mono text-xs">
+                {jobProgress.map((item, idx) => {
+                  const isLast = idx === jobProgress.length - 1;
+                  return (
+                    <div key={item.stage} className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        {isLast ? (
+                          <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-zinc-300" />
+                        ) : (
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                        )}
+                        <div>
+                          <span className="text-zinc-200">{STAGE_LABELS[item.stage]}</span>
+                          <p className="mt-0.5 font-sans text-[11px] text-zinc-500">
+                            {item.message}
+                          </p>
+                        </div>
                       </div>
+                      <span className="tabular-nums-text shrink-0 text-[10px] text-zinc-500">
+                        {item.elapsedMs}ms
+                      </span>
                     </div>
-                    <span className="tabular-nums-text shrink-0 text-[10px] text-slate-500">
-                      {item.elapsedMs}ms
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
 
-          {status === 'error' && (
-            <div
-              role="alert"
-              className="mt-5 flex items-start gap-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs leading-relaxed text-rose-200"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-              <p>{errorMessage}</p>
-            </div>
-          )}
+            {status === 'error' && (
+              <div
+                role="alert"
+                className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs leading-relaxed text-red-200"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                  <p>{errorMessage}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  disabled={isLoading}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-red-400/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-100 transition-colors duration-150 hover:bg-red-500/20 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  重试
+                </button>
+              </div>
+            )}
 
-          {status === 'success' && result && (
-            <div
-              role="status"
-              className="mt-5 flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200"
-            >
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span>
-                解析完成：{result.owner}/{result.repo}@{result.commitSha.slice(0, 7)} · 精选{' '}
-                {result.indexedFiles.length} 个核心文件 · Repo Map{' '}
-                {result.estimatedRepoMapTokens} / {REPO_LIMITS.maxRepoMapTokens} tokens
-                {result.cached ? '（命中缓存）' : ''}
-              </span>
-            </div>
-          )}
-        </form>
-        </SpotlightShell>
+            {status === 'success' && result && (
+              <div
+                role="status"
+                className="mt-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                <span>
+                  索引完成：{result.owner}/{result.repo}@{result.commitSha.slice(0, 7)} · 精选{' '}
+                  {result.indexedFiles.length} 个核心文件
+                  {result.cached ? '（命中缓存）' : ''}
+                </span>
+              </div>
+            )}
+          </form>
+        </div>
 
-        <aside className="flex flex-col gap-5 lg:col-span-5">
-          <SpotlightShell delayMs={90} innerClassName="p-6 sm:p-7">
-            <h2 className="mb-6 flex items-center gap-2 text-base font-medium text-slate-100">
-              <FileCode2 className="h-4 w-4 text-emerald-400" />
-              四阶段核心管线
-            </h2>
-            <ol className="relative space-y-6 before:absolute before:bottom-3 before:left-[13px] before:top-3 before:w-px before:bg-white/[0.08]">
-              {PIPELINE_STEPS.map((item) => (
-                <li key={item.step} className="relative flex gap-4">
-                  <span className="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-emerald-500/30 bg-[#0d1413] font-mono text-[11px] font-semibold text-emerald-300">
-                    {item.step}
-                  </span>
-                  <div className="pt-0.5">
-                    <h3 className="text-sm font-medium text-slate-100">{item.title}</h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.desc}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </SpotlightShell>
+        <div className="mt-6">
+          <p className="mb-2.5 text-center text-xs text-zinc-500">
+            没有现成仓库？点下方示例直接体验：
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {SAMPLE_REPOS.map((sample) => {
+              const isSelected = repoUrl === sample.url;
+              return (
+                <div
+                  key={sample.url}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors duration-150 ${
+                    isSelected
+                      ? 'border-white/25 bg-white/[0.08]'
+                      : 'border-white/[0.08] bg-[var(--bg-surface)] hover:border-white/[0.16]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => applySample(sample)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${sample.dotClass}`} />
+                    <span className="truncate font-mono text-xs text-zinc-200">{sample.label}</span>
+                    <span className="shrink-0 text-[10px] text-zinc-500">{sample.tag}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => handleQuickStartSample(sample)}
+                    className="shrink-0 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors duration-150 hover:bg-zinc-100 hover:text-zinc-950 disabled:opacity-50"
+                  >
+                    一键开面
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
-          <SpotlightShell delayMs={160} innerClassName="p-6 text-xs leading-relaxed text-slate-400">
-            <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
-              安全边界承诺
-            </p>
-            <ul className="mt-3 space-y-2 text-xs text-slate-400">
-              <li className="flex items-start gap-2">
-                <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
-                不克隆、不执行任何仓库代码
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
-                仅访问公开 GitHub 仓库
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
-                源码与自述隔离防注入
-              </li>
-            </ul>
-          </SpotlightShell>
-        </aside>
+        <p className="mt-6 text-center font-mono text-[11px] text-zinc-500">
+          纯静态只读解析 · 严禁执行仓库代码 · 源码与提示词严格隔离
+        </p>
       </section>
 
       {result && (
-        <section className="surface-card mt-8 rounded-2xl p-6 sm:p-7">
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] pb-5">
+        <section className="surface-card mt-8 rounded-xl p-5 sm:p-6">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
             <div>
-              <h2 className="flex flex-wrap items-center gap-2 font-mono text-base font-semibold text-slate-100">
+              <h2 className="flex flex-wrap items-center gap-2 font-mono text-base font-semibold text-zinc-100">
                 <span>
                   {result.owner}/{result.repo}
                 </span>
-                <span className="rounded-md border border-white/[0.08] bg-[#090b0f] px-2 py-0.5 text-xs font-normal text-slate-300">
+                <span className="rounded-md border border-white/[0.08] bg-[var(--bg-elevated)] px-2 py-0.5 text-xs font-normal text-zinc-300">
                   {result.defaultBranch}@{result.commitSha.slice(0, 7)}
                 </span>
                 {result.cached && (
-                  <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-sans text-[11px] font-medium text-emerald-300">
+                  <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-sans text-[11px] font-medium text-emerald-300">
                     命中缓存
                   </span>
                 )}
               </h2>
-              <p className="tabular-nums-text mt-1.5 font-mono text-xs text-slate-400">
-                总文件 {result.totalFiles} → 过滤后 {result.filteredFiles} · 体积{' '}
-                {(result.sizeKb / 1024).toFixed(1)} MB · Repo Map {result.estimatedRepoMapTokens}{' '}
-                / {REPO_LIMITS.maxRepoMapTokens} tokens
+              <p className="tabular-nums-text mt-1 font-mono text-xs text-zinc-400">
+                扫描 {result.totalFiles} 个文件 → 精选 {result.indexedFiles.length} 个核心文件 · 体积{' '}
+                {(result.sizeKb / 1024).toFixed(1)} MB
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => void startInterview()}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.5)] transition hover:bg-emerald-400 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                基于本次解析开始面试
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => void startInterview()}
+              className="inline-flex items-center gap-2 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              基于本次索引开始面试
+            </button>
           </div>
 
           <div className="mb-5 flex flex-wrap gap-1.5">
@@ -643,7 +659,7 @@ export default function HomePage() {
               .map(([lang, count]) => (
                 <span
                   key={lang}
-                  className="tabular-nums-text rounded-md border border-white/[0.08] bg-[#090b0f] px-2.5 py-0.5 font-mono text-xs text-slate-300"
+                  className="tabular-nums-text rounded-md border border-white/[0.08] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono text-xs text-zinc-300"
                 >
                   {lang}: {count}
                 </span>
@@ -651,83 +667,63 @@ export default function HomePage() {
           </div>
 
           {result.importHubs && result.importHubs.length > 0 && (
-            <div className="mb-6 rounded-xl border border-white/[0.07] bg-[#090b0f]/80 p-4">
-              <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-slate-200">
-                <Network className="h-3.5 w-3.5 text-emerald-400" />
-                架构依赖枢纽 Top 5（Import Graph 扇入度）
+            <div className="mb-5 rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)] p-4">
+              <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+                <Network className="h-3.5 w-3.5 text-zinc-400" />
+                核心依赖模块 Top 5
               </h3>
               <div className="flex flex-wrap gap-2 font-mono text-[11px]">
                 {result.importHubs.map((hub) => (
                   <span
                     key={hub.path}
-                    className="tabular-nums-text rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-slate-300"
+                    className="tabular-nums-text rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-zinc-300"
                   >
                     {hub.path}{' '}
-                    <span className="text-emerald-300">被引用 {hub.inDegree}</span>{' '}
-                    <span className="text-slate-500">· 引用 {hub.outDegree}</span>
+                    <span className="text-blue-400">被引用 {hub.inDegree}</span>{' '}
+                    <span className="text-zinc-500">· 引用 {hub.outDegree}</span>
                   </span>
                 ))}
               </div>
             </div>
           )}
 
-          <h3 className="mb-3 text-sm font-medium text-slate-200">
-            Top 核心文件与 AST 符号证据（{result.indexedFiles.length}）
+          <h3 className="mb-3 text-sm font-medium text-zinc-200">
+            精选核心文件与关键函数（{result.indexedFiles.length}）
           </h3>
           <div className="grid gap-3 md:grid-cols-2">
             {result.indexedFiles.map((file) => (
               <div
                 key={file.path}
-                className="rounded-xl border border-white/[0.07] bg-[#090b0f]/80 p-4 font-mono text-xs transition hover:border-white/[0.14]"
+                className="rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)] p-4 font-mono text-xs transition-colors duration-150 hover:border-white/[0.16]"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <span className="break-all font-medium text-emerald-300">{file.path}</span>
-                  <span className="tabular-nums-text shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-slate-300">
+                  <span className="break-all font-medium text-zinc-100">{file.path}</span>
+                  <span className="tabular-nums-text shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-zinc-300">
                     权重 {file.score}
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  {file.language} · {file.lineCount} 行 · {file.scoreReasons.join(' · ')}
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  {file.language} · {file.lineCount} 行 · {file.symbols.length} 个关键符号
                 </p>
                 {file.symbols.length > 0 ? (
-                  <ul className="mt-2.5 space-y-1 border-t border-white/[0.06] pt-2.5 text-[11px] text-slate-300">
+                  <ul className="mt-2.5 space-y-1 border-t border-[var(--border-subtle)] pt-2.5 text-[11px] text-zinc-300">
                     {file.symbols.slice(0, 6).map((sym) => (
                       <li key={`${sym.kind}-${sym.name}-${sym.startLine}`} className="truncate">
-                        <span className="tabular-nums-text text-slate-500">
+                        <span className="tabular-nums-text text-zinc-500">
                           [L{sym.startLine}-L{sym.endLine}]
                         </span>{' '}
-                        <span className="text-emerald-300/80">{sym.kind}</span> {sym.name}
+                        <span className="text-blue-400/90">{sym.kind}</span> {sym.name}
                       </li>
                     ))}
                     {file.symbols.length > 6 && (
-                      <li className="text-slate-500">+ 其余 {file.symbols.length - 6} 个符号</li>
+                      <li className="text-zinc-500">+ 其余 {file.symbols.length - 6} 个符号</li>
                     )}
                   </ul>
                 ) : (
-                  <p className="mt-2 text-[11px] text-slate-500">未提取到顶层符号</p>
+                  <p className="mt-2 text-[11px] text-zinc-500">未提取到顶层符号</p>
                 )}
               </div>
             ))}
-          </div>
-
-          <div className="mt-5">
-            <button
-              type="button"
-              onClick={() => setShowRepoMap((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300 transition hover:text-emerald-300"
-            >
-              {showRepoMap ? (
-                <ChevronDown className="h-4 w-4" />
-              ) : (
-                <ChevronRight className="h-4 w-4" />
-              )}
-              {showRepoMap ? '收起' : '展开'} Repo Map 原文预览
-            </button>
-            {showRepoMap && (
-              <pre className="mt-3 max-h-96 overflow-auto rounded-xl border border-white/[0.08] bg-[#090b0f] p-4 font-mono text-xs leading-relaxed text-slate-300">
-                {result.repoMap}
-              </pre>
-            )}
           </div>
         </section>
       )}

@@ -7,8 +7,8 @@ import { FileText, History, Play } from 'lucide-react';
 function BrandMark() {
   return (
     <svg
-      width="26"
-      height="26"
+      width="24"
+      height="24"
       viewBox="0 0 28 28"
       fill="none"
       aria-hidden="true"
@@ -19,21 +19,21 @@ function BrandMark() {
         y="1"
         width="26"
         height="26"
-        rx="8"
-        fill="rgba(16, 185, 129, 0.14)"
-        stroke="rgba(52, 211, 153, 0.45)"
+        rx="6"
+        fill="rgba(255, 255, 255, 0.06)"
+        stroke="rgba(255, 255, 255, 0.16)"
         strokeWidth="1.25"
       />
       <path
         d="M8.5 10.25L12.5 14L8.5 17.75"
-        stroke="#34d399"
+        stroke="#FAFAFA"
         strokeWidth="1.75"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
         d="M15 10.25H19.5M15 14H18.5M15 17.75H19.5"
-        stroke="#e2e8f0"
+        stroke="#A1A1AA"
         strokeWidth="1.5"
         strokeLinecap="round"
       />
@@ -48,26 +48,24 @@ export function TopNav() {
   const isHistory = pathname === '/history';
 
   return (
-    <header className="sticky top-4 z-30 mx-auto mt-4 w-fit max-w-[calc(100vw-1rem)] px-1 sm:max-w-[calc(100vw-2rem)] sm:px-2 print:hidden">
-      <div className="flex items-center gap-2 rounded-full border border-white/[0.1] bg-[#0c0f16]/85 px-2.5 py-1.5 shadow-[0_16px_40px_-16px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl sm:gap-5 sm:px-4">
+    <header className="sticky top-0 z-30 h-14 w-full border-b border-[var(--border-subtle)] bg-[#0A0A0B]/85 backdrop-blur-md print:hidden">
+      <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
         <Link
           href="/"
-          className="inline-flex shrink-0 items-center gap-2 text-slate-50 transition-opacity duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] hover:opacity-85"
+          className="inline-flex shrink-0 items-center gap-2.5 text-zinc-100 transition-opacity duration-150 hover:opacity-80"
           aria-label="CodeGrill 首页"
         >
           <BrandMark />
-          <span className="hidden text-sm font-semibold tracking-tight sm:inline">CodeGrill</span>
+          <span className="text-sm font-semibold tracking-tight">CodeGrill</span>
         </Link>
 
-        <span className="h-4 w-px shrink-0 bg-white/[0.08]" aria-hidden="true" />
-
-        <nav className="flex items-center gap-0.5 sm:gap-1" aria-label="主导航">
+        <nav className="flex items-center gap-1" aria-label="主导航">
           <Link
             href="/"
-            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-medium transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] sm:gap-1.5 sm:px-3 sm:text-xs ${
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:px-3 ${
               isHome
-                ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
-                : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-100'
+                ? 'bg-white/[0.08] text-zinc-100'
+                : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
             }`}
           >
             <Play className="h-3 w-3 shrink-0" />
@@ -75,10 +73,10 @@ export function TopNav() {
           </Link>
           <Link
             href="/demo"
-            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-medium transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] sm:gap-1.5 sm:px-3 sm:text-xs ${
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:px-3 ${
               isDemo
-                ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
-                : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-100'
+                ? 'bg-white/[0.08] text-zinc-100'
+                : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
             }`}
           >
             <FileText className="h-3 w-3 shrink-0" />
@@ -86,23 +84,16 @@ export function TopNav() {
           </Link>
           <Link
             href="/history"
-            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-medium transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] sm:gap-1.5 sm:px-3 sm:text-xs ${
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:px-3 ${
               isHistory
-                ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35'
-                : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-100'
+                ? 'bg-white/[0.08] text-zinc-100'
+                : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
             }`}
           >
             <History className="h-3 w-3 shrink-0" />
             历史记录
           </Link>
         </nav>
-
-        <span className="hidden h-4 w-px bg-white/[0.08] md:block" aria-hidden="true" />
-
-        <span className="hidden items-center gap-1.5 pr-1 font-mono text-[10px] text-slate-400 md:inline-flex">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-          ≤ 200MB
-        </span>
       </div>
     </header>
   );

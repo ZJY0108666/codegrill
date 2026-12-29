@@ -13,7 +13,10 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Crosshair,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   Flame,
   Gauge,
@@ -29,6 +32,12 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { SEVERITY_LABELS } from '../lib/labels';
+import {
+  applyStarMetrics,
+  joinAllStarsPlainText,
+  splitStarSegments,
+  toPlainResumeText,
+} from '../lib/star-format';
 
 export interface ReportViewData {
   id: string;
@@ -220,9 +229,42 @@ export function DiagnosticReportView({
     return minKey;
   })();
 
+  const weakestTurnIndex: number | null = (() => {
+    let minScore = Infinity;
+    let minTurn: number | null = null;
+    for (const turn of session.turns) {
+      if (!turn.evaluation) continue;
+      const score = turn.evaluation.rubric?.totalScore ?? turn.evaluation.depthScore * 20;
+      if (score < minScore) {
+        minScore = score;
+        minTurn = turn.turnIndex;
+      }
+    }
+    return minTurn;
+  })();
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [starLang, setStarLang] = useState<'zh' | 'en'>('zh');
-  const [openTurns, setOpenTurns] = useState<Record<number, boolean>>({});
+  const [starMetricValues, setStarMetricValues] = useState<Record<string, Record<number, string>>>(
+    {},
+  );
+  const [editingPlaceholder, setEditingPlaceholder] = useState<{
+    starKey: string;
+    index: number;
+  } | null>(null);
+  const [openTurns, setOpenTurns] = useState<Record<number, boolean>>(() => {
+    const initial: Record<number, boolean> = {};
+    for (const turn of session.turns) {
+      if (turn.evaluation && turn.evaluation.depthScore <= 3) {
+        initial[turn.turnIndex] = true;
+      }
+    }
+    if (Object.keys(initial).length === 0 && weakestTurnIndex !== null) {
+      initial[weakestTurnIndex] = true;
+    }
+    return initial;
+  });
+  const [hideReferenceHint, setHideReferenceHint] = useState<Record<number, boolean>>({});
   const [activeDim, setActiveDim] = useState<DimKey>(lowestDim);
   const [retryOpenTurn, setRetryOpenTurn] = useState<number | null>(null);
   const [retryDrafts, setRetryDrafts] = useState<Record<number, string>>({});
@@ -348,6 +390,17 @@ export function DiagnosticReportView({
       ? `已完成 ${answeredCount} / ${session.maxTurns} 轮作答（提前交卷）`
       : `已完成 ${session.maxTurns} 轮代码拷打`;
 
+  const handleJumpToWeakestTurn = () => {
+    if (weakestTurnIndex === null) return;
+    setOpenTurns((prev) => ({ ...prev, [weakestTurnIndex]: true }));
+    setRetryOpenTurn(weakestTurnIndex);
+    window.setTimeout(() => {
+      document
+        .getElementById(`turn-review-${weakestTurnIndex}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
+
   const hasMoreMenuItems = Boolean(
     session.reportMarkdown || (onReset && !readOnly),
   );
@@ -384,6 +437,16 @@ export function DiagnosticReportView({
           <p className="mt-2 max-w-3xl break-words text-sm leading-relaxed text-zinc-300">
             {report.summary}
           </p>
+          {!readOnly && apiBaseUrl && weakestTurnIndex !== null && (
+            <button
+              type="button"
+              onClick={handleJumpToWeakestTurn}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-mono text-[11px] font-medium text-amber-200 transition-colors duration-150 hover:bg-amber-500/20 print:hidden"
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+              重练最弱第 {weakestTurnIndex} 轮
+            </button>
+          )}
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 print:hidden">
@@ -702,91 +765,204 @@ export function DiagnosticReportView({
             <Sparkles className="h-4 w-4 text-zinc-400" />
             简历 STAR 改写
           </h3>
-          {hasEnglishStars && (
-            <div className="inline-flex rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-0.5 font-mono text-xs print:hidden">
-              <button
-                type="button"
-                onClick={() => setStarLang('zh')}
-                className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
-                  starLang === 'zh'
-                    ? 'bg-white/[0.12] text-zinc-50'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                中文
-              </button>
-              <button
-                type="button"
-                onClick={() => setStarLang('en')}
-                className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
-                  starLang === 'en'
-                    ? 'bg-white/[0.12] text-zinc-50'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                English
-              </button>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <button
+              type="button"
+              onClick={() =>
+                void copyText(
+                  joinAllStarsPlainText(
+                    activeStars,
+                    (i) => starMetricValues[`${starLang}-${i}`],
+                  ),
+                  `star-all-${starLang}`,
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07]"
+            >
+              {copiedId === `star-all-${starLang}` ? (
+                <Check className="h-3 w-3 text-emerald-400" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              {copiedId === `star-all-${starLang}` ? '已复制全部' : '一键复制全部（纯文本）'}
+            </button>
+            {hasEnglishStars && (
+              <div className="inline-flex rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-0.5 font-mono text-xs">
+                <button
+                  type="button"
+                  onClick={() => setStarLang('zh')}
+                  className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
+                    starLang === 'zh'
+                      ? 'bg-white/[0.12] text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  中文
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStarLang('en')}
+                  className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
+                    starLang === 'en'
+                      ? 'bg-white/[0.12] text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  English
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="grid gap-4">
-          {activeStars.map((star, idx) => (
-            <div
-              key={`${starLang}-${star.title}`}
-              className="surface-card report-card rounded-xl p-5"
-            >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h4 className="text-sm font-semibold text-zinc-100">{star.title}</h4>
-                <button
-                  type="button"
-                  onClick={() => void copyText(star.markdown, `star-${starLang}-${idx}`)}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 py-1 font-mono text-[11px] text-zinc-300 transition-colors duration-150 hover:bg-white/[0.07] hover:text-zinc-100 print:hidden"
-                >
-                  {copiedId === `star-${starLang}-${idx}` ? (
-                    <Check className="h-3 w-3 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                  {copiedId === `star-${starLang}-${idx}` ? '已复制' : '复制 STAR'}
-                </button>
+          {activeStars.map((star, idx) => {
+            const starKey = `${starLang}-${idx}`;
+            const metricVals = starMetricValues[starKey];
+            const plainSentence = toPlainResumeText(star.markdown);
+            const segments = splitStarSegments(plainSentence);
+            return (
+              <div
+                key={starKey}
+                className="surface-card report-card rounded-xl p-5"
+              >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="min-w-0 break-words text-sm font-semibold text-zinc-100">
+                    {star.title}
+                  </h4>
+                  <div className="flex shrink-0 items-center gap-1.5 print:hidden">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyText(
+                          toPlainResumeText(star.markdown, metricVals),
+                          `star-plain-${starKey}`,
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-white/[0.12] bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] text-zinc-100 transition-colors duration-150 hover:bg-white/[0.12]"
+                    >
+                      {copiedId === `star-plain-${starKey}` ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      {copiedId === `star-plain-${starKey}` ? '已复制' : '复制纯文本'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyText(
+                          applyStarMetrics(star.markdown, metricVals),
+                          `star-md-${starKey}`,
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.02] px-2 py-1 font-mono text-[11px] text-zinc-400 transition-colors duration-150 hover:bg-white/[0.07] hover:text-zinc-100"
+                    >
+                      {copiedId === `star-md-${starKey}` ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <FileText className="h-3 w-3" />
+                      )}
+                      {copiedId === `star-md-${starKey}` ? '已复制' : 'Markdown'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mb-3 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-xs leading-relaxed text-zinc-100">
+                  <p className="mb-1 font-mono text-[10px] text-zinc-500 print:hidden">
+                    可直接粘贴到简历（点击高亮占位符原地填写实测指标）
+                  </p>
+                  <p className="break-words">
+                    {segments.map((seg, segIdx) => {
+                      if (seg.type === 'text') {
+                        return <span key={`txt-${segIdx}`}>{seg.value}</span>;
+                      }
+                      const filled = metricVals?.[seg.index]?.trim() ?? '';
+                      const isEditing =
+                        editingPlaceholder?.starKey === starKey &&
+                        editingPlaceholder.index === seg.index;
+                      if (isEditing) {
+                        return (
+                          <input
+                            key={`edit-${seg.index}`}
+                            type="text"
+                            autoFocus
+                            defaultValue={metricVals?.[seg.index] ?? ''}
+                            placeholder={seg.label}
+                            onBlur={(e) => {
+                              const nextVal = e.target.value;
+                              setStarMetricValues((prev) => ({
+                                ...prev,
+                                [starKey]: { ...(prev[starKey] ?? {}), [seg.index]: nextVal },
+                              }));
+                              setEditingPlaceholder(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                const nextVal = e.currentTarget.value;
+                                setStarMetricValues((prev) => ({
+                                  ...prev,
+                                  [starKey]: { ...(prev[starKey] ?? {}), [seg.index]: nextVal },
+                                }));
+                                setEditingPlaceholder(null);
+                              } else if (e.key === 'Escape') {
+                                setEditingPlaceholder(null);
+                              }
+                            }}
+                            className="mx-0.5 inline-block w-36 rounded border border-blue-400/60 bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[11px] text-zinc-100 focus:outline-none print:hidden"
+                          />
+                        );
+                      }
+                      return (
+                        <button
+                          key={`ph-${seg.index}`}
+                          type="button"
+                          title="点击原地替换为真实指标"
+                          onClick={() =>
+                            setEditingPlaceholder({ starKey, index: seg.index })
+                          }
+                          className={`mx-0.5 inline rounded-md border px-1.5 py-0.5 font-mono text-[11px] transition-colors duration-150 ${
+                            filled
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                              : 'border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                          }`}
+                        >
+                          {filled || seg.raw}
+                        </button>
+                      );
+                    })}
+                  </p>
+                </div>
+
+                <dl className="grid gap-2 text-xs text-zinc-300 md:grid-cols-2">
+                  <div className="min-w-0">
+                    <dt className="font-mono text-zinc-500">
+                      {starLang === 'zh' ? '情境 (S)' : 'Situation'}
+                    </dt>
+                    <dd className="mt-0.5 break-words leading-relaxed">{star.situation}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="font-mono text-zinc-500">
+                      {starLang === 'zh' ? '任务 (T)' : 'Task'}
+                    </dt>
+                    <dd className="mt-0.5 break-words leading-relaxed">{star.task}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="font-mono text-zinc-500">
+                      {starLang === 'zh' ? '行动 (A)' : 'Action'}
+                    </dt>
+                    <dd className="mt-0.5 break-words leading-relaxed">{star.action}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="font-mono text-zinc-500">
+                      {starLang === 'zh' ? '结果 (R)' : 'Result'}
+                    </dt>
+                    <dd className="mt-0.5 break-words leading-relaxed">{star.result}</dd>
+                  </div>
+                </dl>
               </div>
-              <dl className="grid gap-2 text-xs text-zinc-300 md:grid-cols-2">
-                <div className="min-w-0">
-                  <dt className="font-mono text-zinc-500">
-                    {starLang === 'zh' ? '情境 (S)' : 'Situation'}
-                  </dt>
-                  <dd className="mt-0.5 break-words leading-relaxed">{star.situation}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="font-mono text-zinc-500">
-                    {starLang === 'zh' ? '任务 (T)' : 'Task'}
-                  </dt>
-                  <dd className="mt-0.5 break-words leading-relaxed">{star.task}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="font-mono text-zinc-500">
-                    {starLang === 'zh' ? '行动 (A)' : 'Action'}
-                  </dt>
-                  <dd className="mt-0.5 break-words leading-relaxed">{star.action}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="font-mono text-zinc-500">
-                    {starLang === 'zh' ? '结果 (R)' : 'Result'}
-                  </dt>
-                  <dd className="mt-0.5 break-words leading-relaxed">{star.result}</dd>
-                </div>
-              </dl>
-              <details className="mt-3 print:hidden">
-                <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-500 transition-colors duration-150 hover:text-zinc-200">
-                  查看可粘贴 Markdown 原文
-                </summary>
-                <pre className="mt-2 whitespace-pre-wrap rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-3 font-mono text-xs text-zinc-200">
-                  {star.markdown}
-                </pre>
-              </details>
-            </div>
-          ))}
+            );
+          })}
         </div>
         {printSecondaryStars.length > 0 && (
           <div className="mt-4 hidden space-y-3 print:block">
@@ -835,17 +1011,31 @@ export function DiagnosticReportView({
 
       {session.turns.length > 0 && (
         <section className="space-y-3">
-          <h3 className="flex items-center gap-2 text-base font-medium text-zinc-100">
-            <MessageSquareText className="h-4 w-4 text-zinc-400" />
-            逐轮复盘对照
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-medium text-zinc-100">
+              <MessageSquareText className="h-4 w-4 text-zinc-400" />
+              逐轮复盘对照
+            </h3>
+            {!readOnly && apiBaseUrl && weakestTurnIndex !== null && (
+              <button
+                type="button"
+                onClick={handleJumpToWeakestTurn}
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-mono text-[11px] font-medium text-amber-200 transition-colors duration-150 hover:bg-amber-500/20 print:hidden"
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+                优先重练第 {weakestTurnIndex} 轮
+              </button>
+            )}
+          </div>
           <div className="space-y-2.5">
             {session.turns.map((turn) => {
               const isOpen = Boolean(openTurns[turn.turnIndex]);
+              const isHintHidden = Boolean(hideReferenceHint[turn.turnIndex]);
               return (
                 <div
                   key={turn.turnIndex}
-                  className="surface-card report-card rounded-xl px-4 py-3"
+                  id={`turn-review-${turn.turnIndex}`}
+                  className="surface-card report-card scroll-mt-20 rounded-xl px-4 py-3"
                 >
                   <button
                     type="button"
@@ -908,25 +1098,52 @@ export function DiagnosticReportView({
                           </p>
                           <p className="text-emerald-200/90">
                             <span className="font-mono text-emerald-400">参考高分思路：</span>
-                            {turn.evaluation.referenceAnswerHint}
+                            {isHintHidden ? (
+                              <span className="italic text-zinc-500">
+                                已隐藏参考思路（自测中）
+                              </span>
+                            ) : (
+                              turn.evaluation.referenceAnswerHint
+                            )}
                           </p>
                         </>
                       )}
 
                       {!readOnly && apiBaseUrl && (
                         <div className="pt-1 print:hidden">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRetryOpenTurn((prev) =>
-                                prev === turn.turnIndex ? null : turn.turnIndex,
-                              )
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-1 text-[11px] font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07] active:scale-[0.98]"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                            {retryOpenTurn === turn.turnIndex ? '收起重答特训' : '重答特训'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRetryOpenTurn((prev) =>
+                                  prev === turn.turnIndex ? null : turn.turnIndex,
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-1 text-[11px] font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07] active:scale-[0.98]"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              {retryOpenTurn === turn.turnIndex ? '收起重答特训' : '重答特训'}
+                            </button>
+                            {turn.evaluation && retryOpenTurn === turn.turnIndex && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setHideReferenceHint((prev) => ({
+                                    ...prev,
+                                    [turn.turnIndex]: !prev[turn.turnIndex],
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.02] px-2.5 py-1 text-[11px] text-zinc-400 transition-colors duration-150 hover:bg-white/[0.06] hover:text-zinc-100"
+                              >
+                                {isHintHidden ? (
+                                  <Eye className="h-3 w-3" />
+                                ) : (
+                                  <EyeOff className="h-3 w-3" />
+                                )}
+                                {isHintHidden ? '显示参考思路' : '隐藏参考思路自测'}
+                              </button>
+                            )}
+                          </div>
 
                           {retryOpenTurn === turn.turnIndex && (
                             <div className="mt-2.5 space-y-2 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-3">
@@ -939,7 +1156,13 @@ export function DiagnosticReportView({
                                     [turn.turnIndex]: e.target.value,
                                   }))
                                 }
-                                placeholder="针对上一轮漏点重新组织回答：补充边界兜底、并发保护、方案权衡与量化指标…"
+                                onKeyDown={(e) => {
+                                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void submitRetryPractice(turn.turnIndex);
+                                  }
+                                }}
+                                placeholder="针对上一轮漏点重新组织回答（Ctrl+Enter 提交）：补充边界兜底、并发保护、方案权衡与量化指标…"
                                 className="w-full resize-none rounded-lg border border-white/[0.08] bg-[var(--bg-surface)] px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20"
                               />
                               {retryError[turn.turnIndex] && (

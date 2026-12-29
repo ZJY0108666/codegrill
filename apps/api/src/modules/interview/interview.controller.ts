@@ -23,6 +23,7 @@ import {
   type RetryTurnPracticeResponse,
   type SseInterviewEvent,
   type SseJobEvent,
+  type TurnHintResponse,
 } from '@codegrill/shared';
 import { RateLimitGuard } from '../rate-limit/rate-limit.guard';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
@@ -267,6 +268,19 @@ export class InterviewController {
   ): Promise<CodeChallenge> {
     try {
       return await this.interviewService.generateTurnChallenge(id, Number(turnIndex), body);
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Post(':id/turns/:turnIndex/hint')
+  @HttpCode(200)
+  async getTurnHints(
+    @Param('id') id: string,
+    @Param('turnIndex') turnIndex: string,
+  ): Promise<TurnHintResponse> {
+    try {
+      return await this.interviewService.getTurnHints(id, Number(turnIndex));
     } catch (error) {
       throw toHttpException(error);
     }

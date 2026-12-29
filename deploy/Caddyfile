@@ -1,5 +1,6 @@
 {$CODEGRILL_DOMAIN::80} {
 	encode gzip
+	header Permissions-Policy "camera=(), microphone=(self), geolocation=()"
 
 	# Disable response buffering for SSE streaming endpoints
 	handle /api/* {

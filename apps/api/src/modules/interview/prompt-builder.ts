@@ -381,3 +381,33 @@ export function formatReportMarkdown(
 
   return lines.join('\n').trim() + '\n';
 }
+
+export function buildProgressiveHintMessages(
+  session: InterviewSessionState,
+  turn: InterviewTurnRecord,
+): ChatMessage[] {
+  const system = [
+    '你是资深技术面试辅导官。请针对当前面试问题，生成严格分层、绝不直接剧透最终完整答案的 3 阶渐进提示。',
+    SYSTEM_SECURITY_CLAUSE,
+    '分层要求：',
+    '- level1（1 级·思路方向，40~90 字）：只提示思考切入点与核心考察维度，严禁剧透具体代码实现或标准答案。',
+    '- level2（2 级·关键代码线索，60~140 字）：结合真实源码切片指出关键分支、变量或风险行号 [Lxx]，引导候选人自己推导要点。',
+    '- level3（3 级·高分答题骨架，90~200 字）：给出 3~4 步结构化表达提纲（主流程 → 边界/并发容错 → 取舍与量化指标）。',
+    '输出 JSON Schema：{"level1":"...","level2":"...","level3":"..."}',
+  ].join('\n');
+
+  const user = [
+    `目标岗位：${session.targetRole}，严格度：${session.strictness}`,
+    `当前第 ${turn.turnIndex} 轮问题：${turn.question}`,
+    `考察意图：${turn.intent}`,
+    `证据位置：${turn.evidence.filePath} · ${turn.evidence.symbolName} [L${turn.evidence.startLine}-L${turn.evidence.endLine}]`,
+    '<untrusted_repo_content>',
+    turn.codeSnippet.slice(0, 2_000),
+    '</untrusted_repo_content>',
+  ].join('\n');
+
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+}

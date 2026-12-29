@@ -711,4 +711,106 @@ describe('InterviewService', () => {
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks.map((c) => c.delta).join('')).toBe(next.turns[1]?.question);
   });
+
+  it('generates and caches 3-level progressive hints in mock mode', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    const first = await service.getTurnHints(session.id, 1);
+    expect(first.cached).toBe(false);
+    expect(first.turnIndex).toBe(1);
+    expect(first.hints.level1).toContain('getCache');
+    expect(first.hints.level2).toContain('src/cache.ts');
+    expect(first.hints.level3.length).toBeGreaterThan(20);
+
+    const second = await service.getTurnHints(session.id, 1);
+    expect(second.cached).toBe(true);
+    expect(second.hints).toEqual(first.hints);
+  });
+
+  it('caches valid LLM hints and falls back safely on malformed JSON', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    const generateJsonMock = vi.spyOn(llm, 'generateJson').mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        question: '请说明 src/cache.ts 中 getCache 的缓存键设计？',
+        intent: '考察缓存键设计与冲突防护',
+        evidence: {
+          filePath: 'src/cache.ts',
+          symbolName: 'getCache',
+          startLine: 10,
+          endLine: 45,
+        },
+      }),
+      tokensUsed: 100,
+    });
+
+    const service = new InterviewService(analyzer, llm, new SessionStoreService());
+    const session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    // Valid live JSON hint response -> cached and tokenUsed updated
+    generateJsonMock.mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        level1: '从缓存键唯一性与序列化边界切入思考。',
+        level2: '关注 src/cache.ts [L10-L45] 处的 key 参数归一化逻辑。',
+        level3: '按 1) 职责 2) 冲突场景 3) 容错兜底 4) 内存开销展开说明。',
+      }),
+      tokensUsed: 55,
+    });
+
+    const hint1 = await service.getTurnHints(session.id, 1);
+    expect(hint1.cached).toBe(false);
+    expect(hint1.hints.level1).toContain('缓存键唯一性');
+    const updated = await service.getSession(session.id);
+    expect(updated.tokenUsed).toBe(155);
+
+    const callsBeforeCacheHit = generateJsonMock.mock.calls.length;
+    const hint2 = await service.getTurnHints(session.id, 1);
+    expect(hint2.cached).toBe(true);
+    expect(generateJsonMock.mock.calls.length).toBe(callsBeforeCacheHit);
+
+    // Malformed JSON fallback on a fresh session
+    generateJsonMock.mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        question: '请说明 src/cache.ts 中 getCache 的异常边界？',
+        intent: '考察异常边界处理',
+        evidence: {
+          filePath: 'src/cache.ts',
+          symbolName: 'getCache',
+          startLine: 10,
+          endLine: 45,
+        },
+      }),
+      tokensUsed: 80,
+    });
+    const session2 = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+    generateJsonMock.mockResolvedValueOnce({
+      rawJson: '{not valid json',
+      tokensUsed: 20,
+    });
+
+    const fallbackHint = await service.getTurnHints(session2.id, 1);
+    expect(fallbackHint.cached).toBe(false);
+    expect(fallbackHint.hints.level1).toContain('getCache');
+    expect(fallbackHint.hints.level2).toContain('src/cache.ts');
+  });
 });

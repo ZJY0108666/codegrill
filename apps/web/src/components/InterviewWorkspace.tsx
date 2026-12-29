@@ -7,9 +7,12 @@ import {
   type ApiErrorPayload,
   type CodeChallenge,
   type InterviewSessionState,
+  type InterviewTurnRecord,
   type SseInterviewEvent,
   type SseInterviewStage,
   type TurnEvaluation,
+  type TurnHintResponse,
+  type TurnProgressiveHints,
 } from '@codegrill/shared';
 import {
   AlertCircle,
@@ -28,6 +31,7 @@ import {
   RotateCcw,
   Send,
   SkipForward,
+  X,
   Zap,
 } from 'lucide-react';
 import { CodeChallengePanel } from './CodeChallengePanel';
@@ -47,6 +51,11 @@ import {
 } from '../lib/draft-storage';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { LLM_MODE_LABELS } from '../lib/labels';
+import {
+  formatSpeechError,
+  mergeSpeechTranscript,
+  UNSUPPORTED_SPEECH_GUIDE,
+} from '../lib/speech-input';
 
 interface BrowserSpeechRecognitionResultItem {
   transcript: string;
@@ -62,15 +71,28 @@ interface BrowserSpeechRecognitionEvent {
   results: ArrayLike<BrowserSpeechRecognitionResult>;
 }
 
+interface BrowserSpeechRecognitionErrorEvent {
+  error?: string;
+}
+
 interface BrowserSpeechRecognition {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
   onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
   onend: (() => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event: BrowserSpeechRecognitionErrorEvent) => void) | null;
   start(): void;
   stop(): void;
+}
+
+function buildLocalFallbackHints(turn: InterviewTurnRecord): TurnProgressiveHints {
+  const { filePath, symbolName, startLine, endLine } = turn.evidence;
+  return {
+    level1: `先围绕「${turn.intent}」思考：${symbolName} 的核心职责与输入输出契约是什么？最关键的状态变化发生在哪里？`,
+    level2: `查看 ${filePath} [L${startLine}-L${endLine}] 附近的分支逻辑，检查异常、空值、超时或并发场景下是否缺少守卫条件。`,
+    level3: `建议按 4 步作答：1) 概括 ${symbolName} 的核心职责；2) 沿 [L${startLine}-L${endLine}] 说明主流程；3) 补充边界与并发兜底；4) 点明取舍与量化指标。`,
+  };
 }
 
 type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
@@ -108,14 +130,19 @@ export function InterviewWorkspace({
   const [expandedFeedback, setExpandedFeedback] = useState<Record<number, boolean>>({});
   const [errorMessage, setErrorMessage] = useState('');
   const [isFinishing, setIsFinishing] = useState(false);
-  const [showHint, setShowHint] = useState(false);
+  const [hintLevel, setHintLevel] = useState<0 | 1 | 2 | 3>(0);
+  const [hintsByTurn, setHintsByTurn] = useState<Record<number, TurnProgressiveHints>>({});
+  const [hintLoading, setHintLoading] = useState(false);
   const [answerMode, setAnswerMode] = useState<'free' | 'structured'>('free');
   const [structuredFields, setStructuredFields] = useState({ core: '', edge: '', tradeoff: '' });
   const [showPatchEditor, setShowPatchEditor] = useState(false);
   const [codePatch, setCodePatch] = useState('');
   const [speechSupported, setSpeechSupported] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const [speechNotice, setSpeechNotice] = useState('');
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const answerModeRef = useRef<'free' | 'structured'>('free');
   const toastTimerRef = useRef<number | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number>(session.currentTurn);
@@ -154,23 +181,55 @@ export function InterviewWorkspace({
   }, []);
 
   useEffect(() => {
+    answerModeRef.current = answerMode;
+  }, [answerMode]);
+
+  const stopVoiceRecognition = (clearNotice = false) => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore stop failures when session already ended.
+    }
+    recognitionRef.current = null;
+    setIsRecording(false);
+    setInterimTranscript('');
+    if (clearNotice) {
+      setSpeechNotice('');
+    }
+  };
+
+  useEffect(() => {
     const win = window as WindowWithSpeech;
     setSpeechSupported(Boolean(win.SpeechRecognition || win.webkitSpeechRecognition));
     return () => {
-      recognitionRef.current?.stop();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup errors.
+      }
       recognitionRef.current = null;
     };
   }, []);
 
   const toggleVoiceInput = () => {
-    if (isRecording) {
-      recognitionRef.current?.stop();
-      setIsRecording(false);
+    if (!speechSupported) {
+      setSpeechNotice((prev) =>
+        prev === UNSUPPORTED_SPEECH_GUIDE ? '' : UNSUPPORTED_SPEECH_GUIDE,
+      );
       return;
     }
+
+    if (isRecording) {
+      stopVoiceRecognition(false);
+      return;
+    }
+
     const win = window as WindowWithSpeech;
     const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!Ctor) return;
+    if (!Ctor) {
+      setSpeechNotice(UNSUPPORTED_SPEECH_GUIDE);
+      return;
+    }
 
     try {
       const recognition = new Ctor();
@@ -179,36 +238,62 @@ export function InterviewWorkspace({
       recognition.interimResults = true;
       recognition.onresult = (event) => {
         let finalChunk = '';
+        let interimChunk = '';
         for (let i = event.resultIndex; i < event.results.length; i += 1) {
           const item = event.results[i];
-          if (item && item.isFinal && item[0]?.transcript) {
-            finalChunk += item[0].transcript;
+          const transcript = item?.[0]?.transcript ?? '';
+          if (!transcript) continue;
+          if (item?.isFinal) {
+            finalChunk += transcript;
+          } else {
+            interimChunk += transcript;
           }
         }
-        if (finalChunk) {
-          setAnswer((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${finalChunk}`.slice(0, 4_000));
+        setInterimTranscript(interimChunk.trim());
+        if (finalChunk.trim()) {
+          setSpeechNotice('');
+          if (answerModeRef.current === 'structured') {
+            setStructuredFields((prev) => ({
+              ...prev,
+              core: mergeSpeechTranscript(prev.core, finalChunk, 1_500),
+            }));
+          } else {
+            setAnswer((prev) => mergeSpeechTranscript(prev, finalChunk, 4_000));
+          }
         }
       };
       recognition.onend = () => {
         setIsRecording(false);
+        setInterimTranscript('');
         recognitionRef.current = null;
       };
-      recognition.onerror = () => {
+      recognition.onerror = (event) => {
+        const message = formatSpeechError(event?.error);
         setIsRecording(false);
+        setInterimTranscript('');
         recognitionRef.current = null;
+        if (message) {
+          setSpeechNotice(message);
+        }
       };
       recognitionRef.current = recognition;
+      setSpeechNotice('');
+      setInterimTranscript('');
       setIsRecording(true);
       recognition.start();
     } catch {
       setIsRecording(false);
+      setInterimTranscript('');
+      recognitionRef.current = null;
+      setSpeechNotice(formatSpeechError('audio-capture'));
     }
   };
 
   const draftKey = buildDraftKey(session.id, session.currentTurn);
 
   useEffect(() => {
-    setShowHint(false);
+    stopVoiceRecognition(true);
+    setHintLevel(0);
     const saved = loadTurnDraft(session.id, session.currentTurn);
     if (saved) {
       setAnswerMode(saved.answerMode);
@@ -270,6 +355,47 @@ export function InterviewWorkspace({
   }, [streamingText]);
 
   const activeTurn = session.turns[session.turns.length - 1];
+  const activeHints = activeTurn
+    ? (hintsByTurn[activeTurn.turnIndex] ?? activeTurn.progressiveHints)
+    : undefined;
+
+  const handleToggleHint = async () => {
+    if (!activeTurn || hintLoading) return;
+    if (hintLevel > 0) {
+      setHintLevel(0);
+      return;
+    }
+    if (activeHints) {
+      setHintLevel(1);
+      return;
+    }
+
+    setHintLoading(true);
+    try {
+      const res = await fetch(
+        `${apiBaseUrl}/api/interviews/${encodeURIComponent(session.id)}/turns/${activeTurn.turnIndex}/hint`,
+        { method: 'POST' },
+      );
+      if (!res.ok) {
+        setHintsByTurn((prev) => ({
+          ...prev,
+          [activeTurn.turnIndex]: buildLocalFallbackHints(activeTurn),
+        }));
+      } else {
+        const data = (await res.json()) as TurnHintResponse;
+        setHintsByTurn((prev) => ({ ...prev, [activeTurn.turnIndex]: data.hints }));
+      }
+      setHintLevel(1);
+    } catch {
+      setHintsByTurn((prev) => ({
+        ...prev,
+        [activeTurn.turnIndex]: buildLocalFallbackHints(activeTurn),
+      }));
+      setHintLevel(1);
+    } finally {
+      setHintLoading(false);
+    }
+  };
   const composedAnswer =
     answerMode === 'structured'
       ? composeStructuredAnswer(structuredFields, showPatchEditor ? codePatch : '')
@@ -315,8 +441,7 @@ export function InterviewWorkspace({
     }
 
     if (isRecording) {
-      recognitionRef.current?.stop();
-      setIsRecording(false);
+      stopVoiceRecognition(false);
     }
 
     setErrorMessage('');
@@ -421,8 +546,7 @@ export function InterviewWorkspace({
   const handleFinishEarly = async () => {
     if (isStreaming || isFinishing || answeredCount < 1) return;
     if (isRecording) {
-      recognitionRef.current?.stop();
-      setIsRecording(false);
+      stopVoiceRecognition(false);
     }
 
     setErrorMessage('');
@@ -823,20 +947,100 @@ export function InterviewWorkspace({
               </div>
             )}
 
-            {showHint && activeTurn && (
-              <div className="mb-3 space-y-1 rounded-xl border border-amber-500/25 bg-amber-500/5 px-3.5 py-2.5 text-xs leading-relaxed text-amber-100/90">
-                <p className="font-mono text-[11px] text-amber-300">
-                  答题框架提示 · 考察点：{activeTurn.intent}
-                </p>
-                <p className="text-[11px] text-slate-300">
-                  1. 说明 <code className="text-emerald-300">{activeTurn.evidence.symbolName}</code> 的核心职责与输入输出契约；
-                </p>
-                <p className="text-[11px] text-slate-300">
-                  2. 补齐异常处理、超时/重试或并发竞态边界；
-                </p>
-                <p className="text-[11px] text-slate-300">
-                  3. 点出 1 个设计取舍或可观测指标（复杂度 / 命中率 / P95）。
-                </p>
+            {hintLevel >= 1 && activeHints && (
+              <div className="mb-3 space-y-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-zinc-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                    {[
+                      { lvl: 1 as const, label: '1 思路方向' },
+                      { lvl: 2 as const, label: '2 关键线索' },
+                      { lvl: 3 as const, label: '3 答题骨架' },
+                    ].map((step) => (
+                      <span
+                        key={step.lvl}
+                        className={`rounded-md border px-2 py-0.5 ${
+                          hintLevel >= step.lvl
+                            ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                            : 'border-white/[0.08] bg-white/[0.03] text-zinc-500'
+                        }`}
+                      >
+                        {step.label}
+                      </span>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHintLevel(0)}
+                    className="font-mono text-[10px] text-zinc-400 transition-colors duration-150 hover:text-zinc-100"
+                  >
+                    收起提示
+                  </button>
+                </div>
+
+                <div className="space-y-2 text-[11px] leading-relaxed">
+                  <p className="text-zinc-200">
+                    <span className="font-mono text-amber-300">L1 思路方向：</span>
+                    {activeHints.level1}
+                  </p>
+                  {hintLevel >= 2 && (
+                    <p className="border-t border-amber-500/15 pt-2 text-zinc-200">
+                      <span className="font-mono text-amber-300">L2 关键线索：</span>
+                      {activeHints.level2}
+                    </p>
+                  )}
+                  {hintLevel >= 3 && (
+                    <p className="border-t border-amber-500/15 pt-2 text-zinc-200">
+                      <span className="font-mono text-emerald-300">L3 答题骨架：</span>
+                      {activeHints.level3}
+                    </p>
+                  )}
+                </div>
+
+                {hintLevel < 3 && (
+                  <div className="flex items-center justify-end pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setHintLevel((prev) => (prev === 1 ? 2 : 3))}
+                      className="rounded-md border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition-colors duration-150 hover:bg-amber-500/20"
+                    >
+                      {hintLevel === 1
+                        ? '展开第 2 级：关键代码线索'
+                        : '展开第 3 级：高分答题骨架'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(isRecording || interimTranscript) && (
+              <div
+                role="status"
+                className="mb-2.5 flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-xs text-zinc-300"
+              >
+                <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" />
+                <span className="min-w-0 truncate italic text-zinc-400">
+                  {interimTranscript || '正在聆听，请直接口述你的实现思路…'}
+                </span>
+              </div>
+            )}
+
+            {speechNotice && (
+              <div
+                role="status"
+                className="mb-2.5 flex items-start justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-100"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span>{speechNotice}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSpeechNotice('')}
+                  aria-label="关闭语音提示"
+                  className="shrink-0 text-amber-300/80 transition-colors duration-150 hover:text-amber-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             )}
 
@@ -980,15 +1184,20 @@ export function InterviewWorkspace({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowHint((prev) => !prev)}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] transition active:scale-[0.98] ${
-                    showHint
+                  disabled={hintLoading || !activeTurn}
+                  onClick={() => void handleToggleHint()}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] transition active:scale-[0.98] disabled:opacity-50 ${
+                    hintLevel > 0
                       ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
                       : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]'
                   }`}
                 >
-                  <Lightbulb className="h-3 w-3" />
-                  {showHint ? '收起提示' : '给点提示'}
+                  {hintLoading ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Lightbulb className="h-3 w-3" />
+                  )}
+                  {hintLoading ? '生成提示中…' : hintLevel > 0 ? '收起提示' : '需要提示'}
                 </button>
                 <button
                   type="button"
@@ -1005,31 +1214,38 @@ export function InterviewWorkspace({
                   <SkipForward className="h-3 w-3" />
                   跳过本题
                 </button>
-                {speechSupported && (
-                  <button
-                    type="button"
-                    disabled={isStreaming}
-                    onClick={toggleVoiceInput}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-sans text-[11px] transition active:scale-[0.98] disabled:opacity-50 ${
-                      isRecording
-                        ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                <button
+                  type="button"
+                  disabled={isStreaming}
+                  onClick={toggleVoiceInput}
+                  title={
+                    speechSupported
+                      ? isRecording
+                        ? '点击停止语音识别'
+                        : '点击开启浏览器语音口述'
+                      : '查看语音口述与系统听写替代方案'
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-sans text-[11px] transition active:scale-[0.98] disabled:opacity-50 ${
+                    isRecording
+                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                      : !speechSupported
+                        ? 'border-white/[0.08] bg-white/[0.02] text-zinc-500 hover:text-zinc-300'
                         : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    {isRecording ? (
-                      <>
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                        <MicOff className="h-3 w-3" />
-                        停止录音
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="h-3 w-3" />
-                        语音口述
-                      </>
-                    )}
-                  </button>
-                )}
+                  }`}
+                >
+                  {isRecording ? (
+                    <>
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                      <MicOff className="h-3 w-3" />
+                      停止录音
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="h-3 w-3" />
+                      {speechSupported ? '语音口述' : '语音说明'}
+                    </>
+                  )}
+                </button>
               </div>
               <span
                 className={`tabular-nums-text ${

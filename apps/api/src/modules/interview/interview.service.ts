@@ -10,6 +10,7 @@ import {
   ReportStarPartSchema,
   SubmitAnswerRequestSchema,
   TurnEvaluationSchema,
+  TurnProgressiveHintsSchema,
   type CodeChallenge,
   type CodeEvidence,
   type CodeSlice,
@@ -23,7 +24,9 @@ import {
   type SharedReportPayload,
   type SseInterviewEvent,
   type TurnEvaluation,
+  type TurnHintResponse,
   type TurnPracticeAttempt,
+  type TurnProgressiveHints,
 } from '@codegrill/shared';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
 import { TelemetryService } from '../observability/telemetry.service';
@@ -46,6 +49,7 @@ import { LlmClientService } from './llm-client.service';
 import {
   buildChallengeMessages,
   buildEvaluationMessages,
+  buildProgressiveHintMessages,
   buildQuestionMessages,
   buildReportMessages,
   buildStreamingQuestionMessages,
@@ -64,6 +68,39 @@ function splitForMockStream(text: string, size = 10): string[] {
 
 function delayMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const HINT_CONTROL_FLOW_REGEX = /\b(if|return|await|catch|throw|try|for|switch)\b|=>|=/;
+
+function buildFallbackProgressiveHints(turn: InterviewTurnRecord): TurnProgressiveHints {
+  const { filePath, symbolName, startLine, endLine } = turn.evidence;
+  const highlightStart = turn.codeSlice?.highlightStart ?? startLine;
+  const highlightEnd = turn.codeSlice?.highlightEnd ?? endLine;
+  const candidateLines = (turn.codeSlice?.lines ?? [])
+    .filter((row) => row.lineNumber >= highlightStart && row.lineNumber <= highlightEnd)
+    .filter((row) => {
+      const t = row.content.trim();
+      return (
+        t.length >= 6 &&
+        !t.startsWith('//') &&
+        !t.startsWith('#') &&
+        !t.startsWith('/*') &&
+        HINT_CONTROL_FLOW_REGEX.test(t)
+      );
+    })
+    .slice(0, 2)
+    .map((row) => `[L${row.lineNumber}]`);
+
+  const lineRefText =
+    candidateLines.length > 0
+      ? `重点关注 ${candidateLines.join('、')} 附近的分支与状态变化`
+      : `重点核对 [L${highlightStart}-L${highlightEnd}] 区间内的关键分支与返回值处理`;
+
+  return {
+    level1: `先围绕「${turn.intent}」拆解问题：先说清 ${symbolName} 的核心职责与输入/输出契约，再顺着状态流转找出最容易出错的一环。`,
+    level2: `打开 ${filePath} 的 ${symbolName}（[L${highlightStart}-L${highlightEnd}]），${lineRefText}；检查异常、空值、超时重试或并发场景下是否缺少守卫条件。`,
+    level3: `建议按 4 步作答：1) 一句话概括 ${symbolName} 的核心职责；2) 结合 ${candidateLines[0] ?? `[L${highlightStart}]`} 说明正常执行路径；3) 补充 1~2 个边界/并发兜底方案；4) 点明该实现的取舍与可量化指标（延迟 / 内存 / 命中率）。`,
+  };
 }
 
 function stripMarkdownCodeFence(raw: string): string {
@@ -435,6 +472,64 @@ export class InterviewService {
     }
 
     return challenge;
+  }
+
+  async getTurnHints(id: string, turnIndex: number): Promise<TurnHintResponse> {
+    if (!Number.isInteger(turnIndex) || turnIndex < 1) {
+      throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, '轮次编号不合法。', 400);
+    }
+
+    const session = await this.getSession(id);
+    const targetTurn = session.turns.find((t) => t.turnIndex === turnIndex);
+    if (!targetTurn) {
+      throw new RepoAnalyzerError(
+        ErrorCode.NOT_FOUND,
+        `未找到第 ${turnIndex} 轮提问记录。`,
+        404,
+      );
+    }
+
+    if (targetTurn.progressiveHints) {
+      return {
+        turnIndex,
+        hints: targetTurn.progressiveHints,
+        cached: true,
+      };
+    }
+
+    let hints: TurnProgressiveHints;
+    let tokensUsed = 0;
+
+    if (this.llmClient.getMode() === 'mock') {
+      hints = buildFallbackProgressiveHints(targetTurn);
+    } else {
+      try {
+        const messages = buildProgressiveHintMessages(session, targetTurn);
+        const res = await this.llmClient.generateJson(messages, 'fast', 25_000);
+        tokensUsed = res.tokensUsed;
+        const rawObj = extractJsonObject(res.rawJson);
+        const validated = TurnProgressiveHintsSchema.safeParse(rawObj);
+        hints = validated.success ? validated.data : buildFallbackProgressiveHints(targetTurn);
+      } catch {
+        hints = buildFallbackProgressiveHints(targetTurn);
+      }
+    }
+
+    if (!this.activeSessionLocks.has(id)) {
+      targetTurn.progressiveHints = hints;
+      session.tokenUsed += tokensUsed;
+      session.updatedAt = new Date().toISOString();
+      this.telemetry?.addTokens(tokensUsed);
+      await this.sessionStore.update(session).catch(() => undefined);
+    } else if (tokensUsed > 0) {
+      this.telemetry?.addTokens(tokensUsed);
+    }
+
+    return {
+      turnIndex,
+      hints,
+      cached: false,
+    };
   }
 
   async submitAnswerWithProgress(

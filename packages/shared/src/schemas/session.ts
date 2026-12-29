@@ -32,6 +32,19 @@ export const TurnPracticeAttemptSchema = z.object({
 });
 export type TurnPracticeAttempt = z.infer<typeof TurnPracticeAttemptSchema>;
 
+export const TurnProgressiveHintsSchema = z.object({
+  level1: z.string().trim().min(4).max(320),
+  level2: z.string().trim().min(4).max(400),
+  level3: z.string().trim().min(4).max(500),
+});
+export type TurnProgressiveHints = z.infer<typeof TurnProgressiveHintsSchema>;
+
+export interface TurnHintResponse {
+  turnIndex: number;
+  hints: TurnProgressiveHints;
+  cached: boolean;
+}
+
 export const InterviewTurnRecordSchema = z.object({
   turnIndex: z.number().int().min(1),
   question: z.string().trim().min(1),
@@ -45,6 +58,7 @@ export const InterviewTurnRecordSchema = z.object({
   evaluation: TurnEvaluationSchema.optional(),
   practiceAttempts: z.array(TurnPracticeAttemptSchema).optional(),
   challenge: CodeChallengeSchema.optional(),
+  progressiveHints: TurnProgressiveHintsSchema.optional(),
   answeredAt: z.string().optional(),
 });
 export type InterviewTurnRecord = z.infer<typeof InterviewTurnRecordSchema>;

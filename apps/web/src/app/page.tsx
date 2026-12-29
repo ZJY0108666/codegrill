@@ -6,11 +6,14 @@ import { useRouter } from 'next/navigation';
 import {
   CreateInterviewRequestSchema,
   type ApiErrorPayload,
+  type CompanyStyle,
   type InterviewJobSnapshot,
   type InterviewJobStage,
+  type InterviewMode,
   type InterviewRounds,
   type InterviewStrictness,
   type RepoAnalysisResult,
+  type Seniority,
   type SseJobEvent,
   type TargetRole,
 } from '@codegrill/shared';
@@ -31,7 +34,12 @@ import {
 import { getClientHeaders } from '../lib/client-id';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { clearActiveJob, loadActiveJob, saveActiveJob } from '../lib/job-storage';
-import { ROLE_LABELS } from '../lib/labels';
+import {
+  COMPANY_STYLE_LABELS,
+  INTERVIEW_MODE_LABELS,
+  ROLE_LABELS,
+  SENIORITY_LABELS,
+} from '../lib/labels';
 
 const SAMPLE_REPOS: Array<{
   label: string;
@@ -100,6 +108,23 @@ const STRICTNESS_OPTIONS: Array<{ value: InterviewStrictness; label: string; hin
 ];
 
 const ROUND_OPTIONS: InterviewRounds[] = [4, 6, 8];
+const COMPANY_STYLE_OPTIONS: CompanyStyle[] = [
+  'general',
+  'bytedance',
+  'ali_meituan',
+  'tencent',
+  'faang_en',
+];
+const SENIORITY_OPTIONS: Seniority[] = ['intern', 'junior', 'senior'];
+const INTERVIEW_MODE_OPTIONS: InterviewMode[] = ['practice', 'realistic'];
+
+const COMPANY_STYLE_SHORT_LABELS: Record<CompanyStyle, string> = {
+  general: '通用大厂',
+  bytedance: '字节',
+  ali_meituan: '阿里/美团',
+  tencent: '腾讯',
+  faang_en: '海外英文面',
+};
 
 const STAGE_LABELS: Record<InterviewJobStage, string> = {
   metadata_gate: '1. 核验仓库信息',
@@ -123,6 +148,9 @@ interface StartOverride {
   targetRole: TargetRole;
   jdText: string;
   strictness?: InterviewStrictness;
+  companyStyle?: CompanyStyle;
+  seniority?: Seniority;
+  interviewMode?: InterviewMode;
   maxTurns?: InterviewRounds;
   focusNote?: string;
   skipPat?: boolean;
@@ -150,6 +178,10 @@ export default function HomePage() {
   const [githubPat, setGithubPat] = useState('');
   const [targetRole, setTargetRole] = useState<TargetRole>('fullstack');
   const [strictness, setStrictness] = useState<InterviewStrictness>('standard');
+  const [companyStyle, setCompanyStyle] = useState<CompanyStyle>('general');
+  const [seniority, setSeniority] = useState<Seniority>('junior');
+  const [interviewMode, setInterviewMode] = useState<InterviewMode>('practice');
+  const [showAdvancedPrefs, setShowAdvancedPrefs] = useState(false);
   const [maxTurns, setMaxTurns] = useState<InterviewRounds>(6);
   const [focusNote, setFocusNote] = useState('');
   const [showFocusNote, setShowFocusNote] = useState(false);
@@ -351,6 +383,9 @@ export default function HomePage() {
         setRepoUrl(saved.repoUrl);
         setTargetRole(saved.targetRole);
         setStrictness(saved.strictness);
+        setCompanyStyle(saved.companyStyle ?? 'general');
+        setSeniority(saved.seniority ?? 'junior');
+        setInterviewMode(saved.interviewMode ?? 'practice');
         setMaxTurns(saved.maxTurns);
         setFocusNote(saved.focusNote);
         setJdText(saved.jdText);
@@ -376,6 +411,9 @@ export default function HomePage() {
       repoUrl: override?.repoUrl ?? repoUrl,
       targetRole: override?.targetRole ?? targetRole,
       strictness: override?.strictness ?? strictness,
+      companyStyle: override?.companyStyle ?? companyStyle,
+      seniority: override?.seniority ?? seniority,
+      interviewMode: override?.interviewMode ?? interviewMode,
       maxTurns: override?.maxTurns ?? maxTurns,
       focusNote: override?.focusNote ?? focusNote,
       jdText: override?.jdText ?? jdText,
@@ -432,6 +470,9 @@ export default function HomePage() {
         repoUrl: data.repoUrl,
         targetRole: data.targetRole,
         strictness: data.strictness,
+        companyStyle: data.companyStyle,
+        seniority: data.seniority,
+        interviewMode: data.interviewMode,
         maxTurns: data.maxTurns,
         focusNote: data.focusNote,
         jdText: data.jdText,
@@ -520,6 +561,9 @@ export default function HomePage() {
       targetRole: sample.role,
       jdText: sample.jd,
       strictness,
+      companyStyle,
+      seniority,
+      interviewMode,
       maxTurns,
       focusNote,
       skipPat: true,
@@ -547,6 +591,9 @@ export default function HomePage() {
             repoUrl,
             targetRole,
             strictness,
+            companyStyle,
+            seniority,
+            interviewMode,
             maxTurns,
             focusNote,
             jdText,
@@ -567,6 +614,15 @@ export default function HomePage() {
 
   const isLoading = status === 'loading-interview' || status === 'loading-analyze';
   const focusVisible = showFocusNote || focusNote.trim().length > 0;
+  const hasCustomPrefs =
+    companyStyle !== 'general' || seniority !== 'junior' || interviewMode !== 'practice';
+  const activePrefsSummary = [
+    companyStyle !== 'general' ? COMPANY_STYLE_SHORT_LABELS[companyStyle] : null,
+    seniority !== 'junior' ? SENIORITY_LABELS[seniority] : null,
+    interviewMode !== 'practice' ? INTERVIEW_MODE_LABELS[interviewMode] : null,
+  ]
+    .filter((item): item is string => Boolean(item))
+    .join(' · ');
 
   return (
     <main className="mx-auto max-w-4xl px-4 pb-16 pt-10 sm:px-6 sm:pt-14">
@@ -770,19 +826,116 @@ export default function HomePage() {
               </div>
             </div>
 
-            <div className="mb-5">
-              <button
-                type="button"
-                onClick={() => setShowFocusNote((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-xs text-zinc-400 transition-colors duration-150 hover:text-zinc-200"
-              >
-                {focusVisible ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-                指定我重点负责的模块（选填）
-              </button>
+            <div className="mb-5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedPrefs((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400 transition-colors duration-150 hover:text-zinc-200"
+                >
+                  {showAdvancedPrefs ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                  大厂风格与职级（选填）
+                  {hasCustomPrefs && (
+                    <span className="rounded border border-blue-400/35 bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-300">
+                      {activePrefsSummary}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFocusNote((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-xs text-zinc-400 transition-colors duration-150 hover:text-zinc-200"
+                >
+                  {focusVisible ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                  指定我重点负责的模块（选填）
+                </button>
+              </div>
+
+              {showAdvancedPrefs && (
+                <div className="space-y-2.5 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-3">
+                  <div>
+                    <span className="mb-1.5 block text-[11px] font-medium text-zinc-400">
+                      大厂风格
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {COMPANY_STYLE_OPTIONS.map((style) => (
+                        <button
+                          key={style}
+                          type="button"
+                          onClick={() => setCompanyStyle(style)}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ${
+                            companyStyle === style
+                              ? 'bg-white/[0.12] text-zinc-50 ring-1 ring-white/[0.18]'
+                              : 'border border-white/[0.06] bg-white/[0.02] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200'
+                          }`}
+                        >
+                          {COMPANY_STYLE_LABELS[style]}
+                        </button>
+                      ))}
+                    </div>
+                    {companyStyle === 'faang_en' && (
+                      <p className="mt-1.5 text-[11px] text-sky-300/90">
+                        已切换为海外大厂英文面：全程使用英文提问、评估与 STAR 报告，侧重 Clarify / Trade-off / Testability。
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <span className="mb-1.5 block text-[11px] font-medium text-zinc-400">
+                        目标职级
+                      </span>
+                      <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[var(--bg-surface)] p-1">
+                        {SENIORITY_OPTIONS.map((tier) => (
+                          <button
+                            key={tier}
+                            type="button"
+                            onClick={() => setSeniority(tier)}
+                            className={`rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors duration-150 ${
+                              seniority === tier
+                                ? 'bg-white/[0.10] text-zinc-50 ring-1 ring-white/[0.14]'
+                                : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                            }`}
+                          >
+                            {SENIORITY_LABELS[tier]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="mb-1.5 block text-[11px] font-medium text-zinc-400">
+                        面试模式
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-[var(--bg-surface)] p-1">
+                        {INTERVIEW_MODE_OPTIONS.map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setInterviewMode(mode)}
+                            className={`rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors duration-150 ${
+                              interviewMode === mode
+                                ? 'bg-white/[0.10] text-zinc-50 ring-1 ring-white/[0.14]'
+                                : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                            }`}
+                          >
+                            {INTERVIEW_MODE_LABELS[mode]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {focusVisible && (
                 <input
                   id="focusNote"
@@ -791,7 +944,7 @@ export default function HomePage() {
                   value={focusNote}
                   onChange={(e) => setFocusNote(e.target.value)}
                   placeholder="例如：我主要负责缓存与鉴权模块，请重点追问并发一致性"
-                  className="mt-2 w-full rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors duration-150 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20"
+                  className="w-full rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors duration-150 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20"
                 />
               )}
             </div>

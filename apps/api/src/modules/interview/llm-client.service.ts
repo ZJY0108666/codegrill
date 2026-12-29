@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import type {
+  CompanyStyle,
   DiagnosticReport,
   InterviewQuestion,
   InterviewSessionState,
   InterviewTurnRecord,
   LlmMode,
+  Seniority,
   TurnEvaluation,
 } from '@codegrill/shared';
 import { validateEnv } from '../../config/env';
@@ -75,7 +77,61 @@ const TECH_SIGNAL_WORDS = [
   'lru',
   'error',
   'fallback',
+  'cache',
+  'concurrency',
+  'lock',
+  'timeout',
+  'retry',
+  'circuit',
+  'idempotent',
+  'tradeoff',
+  'trade-off',
+  'test',
+  'latency',
+  'p95',
+  'complexity',
+  'queue',
+  'transaction',
+  'index',
+  'clarify',
+  'slo',
+  'metric',
+  'rate',
+  'pool',
 ];
+
+const MOCK_QUESTION_ANGLES_EN: Array<{
+  intent: string;
+  template: (file: string, sym: string, lineRange: string) => string;
+}> = [
+  {
+    intent: 'Clarify core responsibilities and boundary trade-offs',
+    template: (file, sym, lineRange) =>
+      `In \`${file}\`, you placed core logic inside \`${sym}\` (${lineRange}). Before diving in, can you clarify the main invariants and explain why this boundary was chosen over a simpler alternative—and what trade-off you accepted?`,
+  },
+  {
+    intent: 'Evaluate failure modes and resilience under dependency errors',
+    template: (file, sym, lineRange) =>
+      `Walking through \`${file}\` (\`${sym}\`, ${lineRange}): if an upstream call times out, returns null, or throws unexpectedly, what happens line by line? How would you design retries, fallback behavior, and testability around that failure path?`,
+  },
+  {
+    intent: 'Probe concurrency safety and state consistency',
+    template: (file, sym, lineRange) =>
+      `Suppose 50 concurrent requests hit \`${sym}\` in \`${file}\` (${lineRange}) simultaneously. What race condition or stale-state bug could surface first, and what synchronization or deduplication trade-off would you choose?`,
+  },
+  {
+    intent: 'Assess complexity and scaling bottlenecks',
+    template: (file, sym, lineRange) =>
+      `If input volume grows 100x inside \`${sym}\` (\`${file}\`, ${lineRange}), what is the time and memory complexity bottleneck? Which assumption should we clarify first, and how would you benchmark the improvement?`,
+  },
+];
+
+const COMPANY_STYLE_PREFIX_ZH: Record<Exclude<CompanyStyle, 'faang_en'>, string> = {
+  general: '',
+  bytedance: '[字节·底层深挖] ',
+  ali_meituan: '[阿里/美团·高并发] ',
+  tencent: '[腾讯·基础与设计] ',
+};
 
 const MOCK_QUESTION_ANGLES: Array<{
   intent: string;
@@ -301,25 +357,46 @@ export class LlmClientService {
     turn: InterviewTurnRecord,
     answer: string,
     consecutiveSameFile: number,
+    options?: { companyStyle?: CompanyStyle; seniority?: Seniority },
   ): TurnEvaluation {
+    const isEn = options?.companyStyle === 'faang_en';
+    const seniority = options?.seniority ?? 'junior';
+    const seniorityAdjust = seniority === 'senior' ? -2 : seniority === 'intern' ? 2 : 0;
     const trimmed = answer.trim();
-    if (trimmed.startsWith('[跳过本题]')) {
-      return {
-        depthScore: 1,
-        coveredPoints: ['已跳过本题'],
-        gapSummary: `本轮主动跳过了 \`${turn.evidence.symbolName}\`，建议先阅读参考思路再点击「重答特训」。`,
-        action: 'next_topic',
-        referenceAnswerHint: `可按“场景约束 → \`${turn.evidence.symbolName}\` 具体实现 → 边界/并发兜底（如超时、去重、回退）→ 可观测指标”四段式作答。`,
-        rubric: {
-          accuracy: 0,
-          edgeCases: 0,
-          depthAndTradeoff: 0,
-          clarity: 5,
-          totalScore: 5,
-          missingPoints: ['本题已跳过，建议先阅读参考思路后重答特训'],
-          scoreRationale: '本轮已主动跳过，系统已提供参考高分思路并切换下一题。',
-        },
-      };
+    if (trimmed.startsWith('[跳过本题]') || trimmed.toUpperCase().startsWith('[SKIP]')) {
+      return isEn
+        ? {
+            depthScore: 1,
+            coveredPoints: ['Question skipped'],
+            gapSummary: `Skipped \`${turn.evidence.symbolName}\` in this round. Review the structured outline and retry when ready.`,
+            action: 'next_topic',
+            referenceAnswerHint: `Structure your answer in 4 parts: Clarify constraints -> walk through \`${turn.evidence.symbolName}\` -> failure/concurrency trade-offs -> testability and metrics.`,
+            rubric: {
+              accuracy: 0,
+              edgeCases: 0,
+              depthAndTradeoff: 0,
+              clarity: 5,
+              totalScore: 5,
+              missingPoints: ['Skipped round: review the outline and practice again'],
+              scoreRationale: 'This turn was skipped; moving on to the next topic with a structured guide.',
+            },
+          }
+        : {
+            depthScore: 1,
+            coveredPoints: ['已跳过本题'],
+            gapSummary: `本轮主动跳过了 \`${turn.evidence.symbolName}\`，建议先阅读参考思路再点击「重答特训」。`,
+            action: 'next_topic',
+            referenceAnswerHint: `可按“场景约束 → \`${turn.evidence.symbolName}\` 具体实现 → 边界/并发兜底（如超时、去重、回退）→ 可观测指标”四段式作答。`,
+            rubric: {
+              accuracy: 0,
+              edgeCases: 0,
+              depthAndTradeoff: 0,
+              clarity: 5,
+              totalScore: 5,
+              missingPoints: ['本题已跳过，建议先阅读参考思路后重答特训'],
+              scoreRationale: '本轮已主动跳过，系统已提供参考高分思路并切换下一题。',
+            },
+          };
     }
     const lower = trimmed.toLowerCase();
     const matchedKeywords = TECH_SIGNAL_WORDS.filter((kw) => lower.includes(kw));
@@ -328,7 +405,77 @@ export class LlmClientService {
     if (trimmed.length >= 25) depthScore += 1;
     if (matchedKeywords.length >= 1) depthScore += 1;
     if (trimmed.length >= 60 && matchedKeywords.length >= 2) depthScore += 1;
+    if (seniority === 'senior' && matchedKeywords.length < 2 && depthScore > 3) {
+      depthScore = 3;
+    }
     depthScore = Math.max(1, Math.min(5, depthScore));
+
+    const shouldFollowUp = depthScore <= 3 && consecutiveSameFile < 2;
+    const accuracy = Math.min(
+      25,
+      Math.max(8, 7 + depthScore * 3 + (trimmed.length >= 20 ? 2 : 0) + seniorityAdjust),
+    );
+    const edgeCases = Math.min(
+      25,
+      Math.max(
+        6,
+        5 +
+          depthScore * 2 +
+          (matchedKeywords.some((k) =>
+            ['超时', '重试', '降级', '校验', 'error', 'fallback', 'timeout', 'retry', 'circuit'].includes(k),
+          )
+            ? 7
+            : 2) +
+          seniorityAdjust,
+      ),
+    );
+    const depthAndTradeoff = Math.min(
+      25,
+      Math.max(6, 5 + depthScore * 3 + (trimmed.length >= 45 ? 3 : 0) + seniorityAdjust),
+    );
+    const clarity = Math.min(
+      25,
+      Math.max(
+        8,
+        8 + Math.min(8, Math.floor(trimmed.length / 12)) + (matchedKeywords.length > 0 ? 4 : 0),
+      ),
+    );
+    const totalScore = Math.min(100, accuracy + edgeCases + depthAndTradeoff + clarity);
+
+    if (isEn) {
+      const coveredPoints =
+        matchedKeywords.length > 0
+          ? matchedKeywords.slice(0, 3).map((kw) => `Referenced engineering concept: ${kw}`)
+          : ['Outlined the happy-path execution flow'];
+      const gapSummary =
+        depthScore <= 3
+          ? `Explanation of \`${turn.evidence.symbolName}\` stayed high-level; clarify failure modes, trade-offs, and testability.`
+          : 'Solid walkthrough; add concrete latency/throughput baselines or rollback strategy to raise the bar.';
+      const missingPoints: string[] = [];
+      if (edgeCases < 18) missingPoints.push('Missing timeout, retry, or failure-mode handling');
+      if (depthAndTradeoff < 18) missingPoints.push('Missing explicit trade-off comparison between alternatives');
+      if (clarity < 18) missingPoints.push('Missing testability plan or quantifiable metrics');
+
+      return {
+        depthScore,
+        coveredPoints,
+        gapSummary,
+        action: shouldFollowUp ? 'follow_up' : 'next_topic',
+        referenceAnswerHint: `Structure your response: Clarify assumptions -> walk through \`${turn.evidence.symbolName}\` -> edge/concurrency trade-offs -> testability & SLO metrics.`,
+        rubric: {
+          accuracy,
+          edgeCases,
+          depthAndTradeoff,
+          clarity,
+          totalScore,
+          missingPoints,
+          scoreRationale:
+            depthScore <= 3
+              ? `Covered the core flow, but lost points on edge cases, trade-offs, and measurable rigor (${totalScore}/100, tier: ${seniority}).`
+              : `Well-grounded in the actual code with structured reasoning; quantify capacity/P95 impact for top tier (${totalScore}/100, tier: ${seniority}).`,
+        },
+      };
+    }
 
     const coveredPoints =
       matchedKeywords.length > 0
@@ -340,25 +487,6 @@ export class LlmClientService {
         ? `围绕 \`${turn.evidence.symbolName}\` 的回答偏概括，缺少异常边界、并发保护或量化指标说明。`
         : '思路较完整，建议补充压测数据或权衡取舍依据。';
 
-    const shouldFollowUp = depthScore <= 3 && consecutiveSameFile < 2;
-    const accuracy = Math.min(25, Math.max(8, 7 + depthScore * 3 + (trimmed.length >= 20 ? 2 : 0)));
-    const edgeCases = Math.min(
-      25,
-      Math.max(
-        6,
-        5 +
-          depthScore * 2 +
-          (matchedKeywords.some((k) => ['超时', '重试', '降级', '校验', 'error', 'fallback'].includes(k))
-            ? 7
-            : 2),
-      ),
-    );
-    const depthAndTradeoff = Math.min(
-      25,
-      Math.max(6, 5 + depthScore * 3 + (trimmed.length >= 45 ? 3 : 0)),
-    );
-    const clarity = Math.min(25, Math.max(8, 8 + Math.min(8, Math.floor(trimmed.length / 12)) + (matchedKeywords.length > 0 ? 4 : 0)));
-    const totalScore = Math.min(100, accuracy + edgeCases + depthAndTradeoff + clarity);
     const missingPoints: string[] = [];
     if (edgeCases < 18) missingPoints.push('缺少异常边界/超时降级说明');
     if (depthAndTradeoff < 18) missingPoints.push('未展开方案对比与设计取舍');
@@ -391,39 +519,159 @@ export class LlmClientService {
     usedKeys: Set<string>,
     options?: { mode?: 'follow_up' | 'next_topic'; previousTurn?: InterviewTurnRecord },
   ): InterviewQuestion {
+    const companyStyle: CompanyStyle = session.companyStyle ?? 'general';
+    const seniority: Seniority = session.seniority ?? 'junior';
+    const isEn = companyStyle === 'faang_en';
+    const activeBlueprint = session.blueprint?.find((item) => item.turnIndex === turnIndex);
+    const roundKind = activeBlueprint?.roundKind;
+    const boundHotspot =
+      activeBlueprint?.hotspotId && session.matchedHotspots?.length
+        ? session.matchedHotspots.find((h) => h.id === activeBlueprint.hotspotId)
+        : undefined;
+
+    if (isEn) {
+      const tonePrefix =
+        session.strictness === 'pressure'
+          ? '[Deep Dive] Skip generalities—'
+          : session.strictness === 'gentle'
+            ? 'Let us examine this together: '
+            : '';
+
+      if (options?.mode === 'follow_up' && options.previousTurn) {
+        const prev = options.previousTurn;
+        const lineRange = `L${prev.evidence.startLine}-L${prev.evidence.endLine}`;
+        return {
+          turnIndex,
+          question: `${tonePrefix}On \`${prev.evidence.filePath}\` (\`${prev.evidence.symbolName}\`, ${lineRange}), clarify the exact failure mode under timeout or concurrent access: which line corrupts state first, and what trade-off governs your fix?`,
+          intent: 'Follow-up deep dive on failure modes and trade-offs',
+          evidence: prev.evidence,
+        };
+      }
+
+      const blueprintTarget = activeBlueprint?.targetFilePath
+        ? session.repoAnalysis.indexedFiles.find((f) => f.path === activeBlueprint.targetFilePath)
+        : undefined;
+      const blueprintSym = blueprintTarget?.symbols.find(
+        (s) => s.name === activeBlueprint?.targetSymbolName,
+      );
+      const pickedEvidence =
+        blueprintTarget && blueprintSym
+          ? {
+              filePath: blueprintTarget.path,
+              symbolName: blueprintSym.name,
+              startLine: blueprintSym.startLine,
+              endLine: blueprintSym.endLine,
+            }
+          : pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys).evidence;
+      const lineRange = `L${pickedEvidence.startLine}-L${pickedEvidence.endLine}`;
+
+      if (roundKind === 'stress_test') {
+        return {
+          turnIndex,
+          question: `${tonePrefix}[10x Load Stress Test] If traffic to \`${pickedEvidence.symbolName}\` in \`${pickedEvidence.filePath}\` (${lineRange}) jumps 10x while an upstream dependency stalls, which constraint breaks first? Clarify your SLO assumptions and compare load-shedding vs. retry trade-offs.`,
+          intent: 'Endgame 10x traffic and failure-cascade stress test',
+          evidence: pickedEvidence,
+        };
+      }
+
+      if (roundKind === 'retrospective') {
+        return {
+          turnIndex,
+          question: `${tonePrefix}[Retrospective] Looking back at \`${pickedEvidence.symbolName}\` in \`${pickedEvidence.filePath}\` (${lineRange}), what is the biggest hidden pitfall or technical debt here? How would you refactor it incrementally while guaranteeing deterministic testability and safe rollback?`,
+          intent: 'Endgame pitfall retrospective and refactoring trade-offs',
+          evidence: pickedEvidence,
+        };
+      }
+
+      const angleEn =
+        MOCK_QUESTION_ANGLES_EN[(turnIndex - 1) % MOCK_QUESTION_ANGLES_EN.length] ??
+        MOCK_QUESTION_ANGLES_EN[0]!;
+      return {
+        turnIndex,
+        question: `${tonePrefix}${angleEn.template(pickedEvidence.filePath, pickedEvidence.symbolName, lineRange)} (${seniority} bar)`,
+        intent: angleEn.intent,
+        evidence: pickedEvidence,
+      };
+    }
+
     const strictnessPrefix =
       session.strictness === 'pressure'
         ? '[追问] 别给笼统结论——'
         : session.strictness === 'gentle'
           ? '我们换个角度一起看：'
           : '';
+    const stylePrefix = COMPANY_STYLE_PREFIX_ZH[companyStyle];
 
     if (options?.mode === 'follow_up' && options.previousTurn) {
       const prev = options.previousTurn;
       const lineRange = `L${prev.evidence.startLine}-L${prev.evidence.endLine}`;
       return {
         turnIndex,
-        question: `${strictnessPrefix}刚才你对 \`${prev.evidence.filePath}\` 的 \`${prev.evidence.symbolName}\`（${lineRange}）解释还不够落地（${prev.evaluation?.gapSummary ?? '缺少边界说明'}）。如果线上突然出现超时或并发冲突，具体哪一行状态会先出错，你打算怎么修？`,
+        question: `${stylePrefix}${strictnessPrefix}刚才你对 \`${prev.evidence.filePath}\` 的 \`${prev.evidence.symbolName}\`（${lineRange}）解释还不够落地（${prev.evaluation?.gapSummary ?? '缺少边界说明'}）。如果线上突然出现超时或并发冲突，具体哪一行状态会先出错，你打算怎么修？`,
         intent: '针对上一轮回答漏洞进行连环深挖',
         evidence: prev.evidence,
       };
     }
 
-    const picked = pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys);
+    const blueprintTarget = activeBlueprint?.targetFilePath
+      ? session.repoAnalysis.indexedFiles.find((f) => f.path === activeBlueprint.targetFilePath)
+      : undefined;
+    const blueprintSym = blueprintTarget?.symbols.find(
+      (s) => s.name === activeBlueprint?.targetSymbolName,
+    );
+    const pickedEvidence =
+      blueprintTarget && blueprintSym
+        ? {
+            filePath: blueprintTarget.path,
+            symbolName: blueprintSym.name,
+            startLine: blueprintSym.startLine,
+            endLine: blueprintSym.endLine,
+          }
+        : pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys).evidence;
+    const lineRange = `L${pickedEvidence.startLine}-L${pickedEvidence.endLine}`;
+
+    if (roundKind === 'stress_test') {
+      return {
+        turnIndex,
+        question: `${stylePrefix}${strictnessPrefix}现在给你加压做个 10 倍流量推演：假如打到 \`${pickedEvidence.filePath}\` 的 \`${pickedEvidence.symbolName}\`（${lineRange}）的请求量突然飙升 10 倍，同时下游依赖出现超时抖动，这里最先雪崩的是什么资源？你会怎么做限流、熔断或降级取舍，并怎么量化恢复指标？`,
+        intent: '极端故障与 10 倍流量压测推演',
+        evidence: pickedEvidence,
+      };
+    }
+
+    if (roundKind === 'retrospective') {
+      return {
+        turnIndex,
+        question: `${stylePrefix}${strictnessPrefix}最后一轮做个踩坑复盘：回头看 \`${pickedEvidence.filePath}\` 的 \`${pickedEvidence.symbolName}\`（${lineRange}），如果重做一遍，你最想改掉的隐性技术债或架构缺陷是什么？怎样在不中断业务的前提下拆解重构并补齐离线单测？`,
+        intent: '项目踩坑复盘与架构演进取舍',
+        evidence: pickedEvidence,
+      };
+    }
+
+    if (boundHotspot) {
+      return {
+        turnIndex,
+        question: `${stylePrefix}${strictnessPrefix}结合 \`${pickedEvidence.filePath}\` 的 \`${pickedEvidence.symbolName}\`（${lineRange}），我们深挖一个高频考点「${boundHotspot.title}」：${boundHotspot.probeAngle}`,
+        intent: `高频考点深挖：${boundHotspot.title}`,
+        evidence: pickedEvidence,
+      };
+    }
+
     const angle =
       MOCK_QUESTION_ANGLES[(turnIndex - 1) % MOCK_QUESTION_ANGLES.length] ??
       MOCK_QUESTION_ANGLES[0]!;
-    const lineRange = `L${picked.evidence.startLine}-L${picked.evidence.endLine}`;
 
     return {
       turnIndex,
-      question: `${strictnessPrefix}${angle.template(picked.evidence.filePath, picked.evidence.symbolName, lineRange)}`,
+      question: `${stylePrefix}${strictnessPrefix}${angle.template(pickedEvidence.filePath, pickedEvidence.symbolName, lineRange)}`,
       intent: angle.intent,
-      evidence: picked.evidence,
+      evidence: pickedEvidence,
     };
   }
 
   generateMockReport(session: InterviewSessionState): DiagnosticReport {
+    const isEn = session.companyStyle === 'faang_en';
+    const seniority = session.seniority ?? 'junior';
     const evaluatedTurns = session.turns.filter((t) => t.evaluation);
     const avgDepth =
       evaluatedTurns.length > 0
@@ -446,6 +694,113 @@ export class LlmClientService {
     const concurrencyPerf = Math.max(45, baseScore - 3);
     const architecture = Math.min(95, baseScore + 2);
     const jdAlignment = Math.min(95, baseScore + 3);
+
+    if (isEn) {
+      return {
+        overallScore: baseScore,
+        dimensions: {
+          codeDepth,
+          edgeAndFault,
+          concurrencyPerf,
+          architecture,
+          jdAlignment,
+        },
+        dimensionDetails: {
+          codeDepth: {
+            score: codeDepth,
+            grade: scoreToGrade(codeDepth),
+            evidenceTurns: turnIndices.slice(0, 2),
+            rationale: `Solid understanding of the core path inside \`${firstEv.filePath}\`, with room to sharpen internal invariants and state transitions.`,
+            improvementTip: 'Walk through the highlighted lines aloud, clarifying preconditions and return contracts before diving into optimizations.',
+          },
+          edgeAndFault: {
+            score: edgeAndFault,
+            grade: scoreToGrade(edgeAndFault),
+            evidenceTurns: turnIndices.slice(0, 3),
+            rationale: 'Happy-path logic is clear, though timeout thresholds, retry caps, and graceful degradation behavior lacked precision.',
+            improvementTip: 'Prepare a 4-step failure playbook: timeout -> bounded retry -> typed error classification -> safe fallback.',
+          },
+          concurrencyPerf: {
+            score: concurrencyPerf,
+            grade: scoreToGrade(concurrencyPerf),
+            evidenceTurns: turnIndices.slice(-2),
+            rationale: 'Scaling and concurrency trade-offs under 10x traffic were mostly qualitative without latency or memory estimates.',
+            improvementTip: 'Quantify time/space complexity and pair each optimization with P95 latency or cache hit-rate baselines.',
+          },
+          architecture: {
+            score: architecture,
+            grade: scoreToGrade(architecture),
+            evidenceTurns: turnIndices.slice(0, 2),
+            rationale: 'Current module boundaries were explained clearly, yet rejected alternatives and migration costs need sharper framing.',
+            improvementTip: 'For every design decision, explicitly state: "We rejected Option B because ..., accepting the trade-off that ...".',
+          },
+          jdAlignment: {
+            score: jdAlignment,
+            grade: scoreToGrade(jdAlignment),
+            evidenceTurns: turnIndices,
+            rationale: `Responses aligned well with ${session.targetRole} expectations at the ${seniority} bar.`,
+            improvementTip: 'Map the top 2 JD responsibilities to concrete code-grounded STAR stories with verifiable testability impact.',
+          },
+        },
+        summary: `Completed the ${session.maxTurns}-turn English mock interview for ${session.owner}/${session.repo} (style: faang_en, seniority: ${seniority}, strictness: ${session.strictness}, offline mock mode). Add LLM_API_KEY for live deep review.`,
+        strengths: [
+          `Clear repository layout with ${session.repoAnalysis.indexedFiles.length} core modules indexed for code-grounded probing.`,
+          `Anchored explanations to concrete source files such as \`${firstEv.filePath}\` with pragmatic engineering focus.`,
+        ],
+        blindSpots: [
+          {
+            title: 'Failure modes and degradation strategies need concrete thresholds',
+            severity: 'high',
+            analysis: `Answers around \`${firstEv.symbolName}\` focused on the happy path while leaving timeout caps, retries, and fallback behavior under-specified.`,
+            suggestion: 'Prepare 3 failure drills (timeout, malformed input, concurrent write conflict) using Symptom -> Root Cause -> Mitigation -> Metric.',
+            evidence: firstEv,
+          },
+          {
+            title: 'Concurrency and 10x scaling trade-offs lack quantitative baselines',
+            severity: 'medium',
+            analysis: `Probing on \`${secondEv.filePath}\` stayed qualitative when projecting 10x–100x load growth and complexity limits.`,
+            suggestion: 'Add reproducible benchmarks or cache hit-rate comparisons (before/after P95 latency, memory allocations, upstream calls).',
+            evidence: secondEv,
+          },
+        ],
+        starRewrites: [
+          {
+            title: `Hardened Core Module Reliability in ${session.repo}`,
+            situation: `Core modules such as \`${firstEv.filePath}\` lacked strict boundary validation and deterministic fallback handling.`,
+            task: 'Strengthen runtime resilience without breaking public API contracts.',
+            action: `Refactored input validation and error boundaries around \`${firstEv.symbolName}\` and added offline unit tests.`,
+            result: 'Lowered regression risk on critical paths and improved maintainability ([INSERT_REAL_METRIC]).',
+            markdown: `- **${session.repo} Reliability Hardening**: Refactored validation and error boundaries around \`${firstEv.symbolName}\` in \`${firstEv.filePath}\`, adding offline unit tests to improve testability and reduce regressions ([INSERT_REAL_METRIC]).`,
+          },
+          {
+            title: `Optimized Critical-Path Throughput in ${session.repo}`,
+            situation: `Growing traffic placed redundant load on \`${secondEv.filePath}\` for ${session.targetRole} workloads.`,
+            task: 'Identify bottlenecks and add low-cost caching and guardrails.',
+            action: `Profiled \`${secondEv.symbolName}\` and introduced reusable caching plus explicit rate-limiting controls.`,
+            result: 'Cut redundant upstream calls and stabilized tail latency under load ([INSERT_REAL_METRIC]).',
+            markdown: `- **${session.repo} Performance Optimization**: Profiled \`${secondEv.symbolName}\` in \`${secondEv.filePath}\` and introduced caching and rate-limiting guardrails to stabilize tail latency ([INSERT_REAL_METRIC]).`,
+          },
+        ],
+        englishStarRewrites: [
+          {
+            title: `Hardened Core Module Reliability in ${session.repo}`,
+            situation: `Core modules such as \`${firstEv.filePath}\` lacked strict boundary validation and deterministic fallback handling.`,
+            task: 'Strengthen runtime resilience without breaking public API contracts.',
+            action: `Refactored input validation and error boundaries around \`${firstEv.symbolName}\` and added offline unit tests.`,
+            result: 'Lowered regression risk on critical paths and improved maintainability ([INSERT_REAL_METRIC]).',
+            markdown: `- **${session.repo} Reliability Hardening**: Refactored validation and error boundaries around \`${firstEv.symbolName}\` in \`${firstEv.filePath}\`, adding offline unit tests to improve testability and reduce regressions ([INSERT_REAL_METRIC]).`,
+          },
+          {
+            title: `Optimized Critical-Path Throughput in ${session.repo}`,
+            situation: `Growing traffic placed redundant load on \`${secondEv.filePath}\` for ${session.targetRole} workloads.`,
+            task: 'Identify bottlenecks and add low-cost caching and guardrails.',
+            action: `Profiled \`${secondEv.symbolName}\` and introduced reusable caching plus explicit rate-limiting controls.`,
+            result: 'Cut redundant upstream calls and stabilized tail latency under load ([INSERT_REAL_METRIC]).',
+            markdown: `- **${session.repo} Performance Optimization**: Profiled \`${secondEv.symbolName}\` in \`${secondEv.filePath}\` and introduced caching and rate-limiting guardrails to stabilize tail latency ([INSERT_REAL_METRIC]).`,
+          },
+        ],
+      };
+    }
 
     return {
       overallScore: baseScore,

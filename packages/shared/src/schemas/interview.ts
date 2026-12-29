@@ -69,6 +69,9 @@ export const CreateInterviewRequestSchema = z.object({
     .max(500, '自述与重点考察方向不能超过 500 个字符。')
     .optional()
     .default(''),
+  companyStyle: CompanyStyleSchema.optional().default('general'),
+  seniority: SenioritySchema.optional().default('junior'),
+  interviewMode: InterviewModeSchema.optional().default('practice'),
 });
 export type CreateInterviewRequest = z.infer<typeof CreateInterviewRequestSchema>;
 

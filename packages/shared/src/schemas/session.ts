@@ -2,8 +2,12 @@ import { z } from 'zod';
 import { CodeChallengeSchema } from './challenge';
 import {
   CodeEvidenceSchema,
+  CompanyStyleSchema,
   DiagnosticReportSchema,
+  HotspotItemSchema,
+  InterviewModeSchema,
   InterviewStrictnessSchema,
+  SenioritySchema,
   TargetRoleSchema,
   TurnEvaluationSchema,
   type TurnEvaluation,
@@ -82,6 +86,9 @@ export const InterviewBlueprintDimensionSchema = z.enum([
 ]);
 export type InterviewBlueprintDimension = z.infer<typeof InterviewBlueprintDimensionSchema>;
 
+export const BlueprintRoundKindSchema = z.enum(['standard', 'stress_test', 'retrospective']);
+export type BlueprintRoundKind = z.infer<typeof BlueprintRoundKindSchema>;
+
 export const InterviewBlueprintItemSchema = z.object({
   turnIndex: z.number().int().min(1),
   dimension: InterviewBlueprintDimensionSchema,
@@ -89,6 +96,8 @@ export const InterviewBlueprintItemSchema = z.object({
   focusPrompt: z.string().trim().min(2),
   targetFilePath: z.string().optional(),
   targetSymbolName: z.string().optional(),
+  hotspotId: z.string().trim().min(1).optional(),
+  roundKind: BlueprintRoundKindSchema.optional(),
 });
 export type InterviewBlueprintItem = z.infer<typeof InterviewBlueprintItemSchema>;
 
@@ -99,12 +108,16 @@ export const InterviewSessionStateSchema = z.object({
   commitSha: z.string().trim().min(7),
   targetRole: TargetRoleSchema,
   strictness: InterviewStrictnessSchema,
+  companyStyle: CompanyStyleSchema.optional(),
+  seniority: SenioritySchema.optional(),
+  interviewMode: InterviewModeSchema.optional(),
   focusNote: z.string(),
   jdText: z.string(),
   status: SessionStatusSchema,
   currentTurn: z.number().int().min(1),
   maxTurns: z.number().int().min(1),
   repoAnalysis: RepoAnalysisResultSchema,
+  matchedHotspots: z.array(HotspotItemSchema).optional(),
   blueprint: z.array(InterviewBlueprintItemSchema).optional(),
   turns: z.array(InterviewTurnRecordSchema),
   report: DiagnosticReportSchema.optional(),
@@ -124,6 +137,9 @@ export const InterviewSessionSummarySchema = z.object({
   commitSha: z.string().trim().min(7),
   targetRole: TargetRoleSchema,
   strictness: InterviewStrictnessSchema,
+  companyStyle: CompanyStyleSchema.optional(),
+  seniority: SenioritySchema.optional(),
+  interviewMode: InterviewModeSchema.optional(),
   status: SessionStatusSchema,
   currentTurn: z.number().int().min(1),
   maxTurns: z.number().int().min(1),

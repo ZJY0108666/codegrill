@@ -1,6 +1,9 @@
 import type {
+  CompanyStyle,
+  InterviewMode,
   InterviewRounds,
   InterviewStrictness,
+  Seniority,
   TargetRole,
 } from '@codegrill/shared';
 
@@ -12,6 +15,9 @@ export interface ActiveInterviewJobRecord {
   repoUrl: string;
   targetRole: TargetRole;
   strictness: InterviewStrictness;
+  companyStyle?: CompanyStyle;
+  seniority?: Seniority;
+  interviewMode?: InterviewMode;
   maxTurns: InterviewRounds;
   focusNote: string;
   jdText: string;
@@ -20,6 +26,15 @@ export interface ActiveInterviewJobRecord {
 
 const VALID_ROLES = new Set<string>(['frontend', 'backend', 'fullstack']);
 const VALID_STRICTNESS = new Set<string>(['gentle', 'standard', 'pressure']);
+const VALID_COMPANY_STYLES = new Set<string>([
+  'general',
+  'bytedance',
+  'ali_meituan',
+  'tencent',
+  'faang_en',
+]);
+const VALID_SENIORITY = new Set<string>(['intern', 'junior', 'senior']);
+const VALID_MODES = new Set<string>(['practice', 'realistic']);
 const VALID_ROUNDS = new Set<number>([4, 6, 8]);
 
 function resolveStorage(explicit?: Storage | null): Storage | null {
@@ -48,7 +63,13 @@ function isValidRecord(value: unknown): value is ActiveInterviewJobRecord {
     typeof r.focusNote === 'string' &&
     typeof r.jdText === 'string' &&
     typeof r.createdAt === 'number' &&
-    Number.isFinite(r.createdAt)
+    Number.isFinite(r.createdAt) &&
+    (r.companyStyle === undefined ||
+      (typeof r.companyStyle === 'string' && VALID_COMPANY_STYLES.has(r.companyStyle))) &&
+    (r.seniority === undefined ||
+      (typeof r.seniority === 'string' && VALID_SENIORITY.has(r.seniority))) &&
+    (r.interviewMode === undefined ||
+      (typeof r.interviewMode === 'string' && VALID_MODES.has(r.interviewMode)))
   );
 }
 

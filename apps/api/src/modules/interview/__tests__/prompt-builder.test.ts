@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { DiagnosticReport, InterviewSessionState } from '@codegrill/shared';
 import {
+  buildEvaluationMessages,
+  buildProgressiveHintMessages,
   buildQuestionMessages,
   buildReportMessages,
+  buildStreamingQuestionMessages,
   formatReportMarkdown,
 } from '../prompt-builder';
+
+const CJK_REGEX = /[\u4e00-\u9fa5]/;
 
 const BASE_SESSION: InterviewSessionState = {
   id: 'sess-1',
@@ -196,5 +201,168 @@ describe('prompt-builder', () => {
     expect(userPrompt).toContain('FILE src/cache.ts');
     expect(userPrompt).toContain('FILE src/router.ts');
     expect(userPrompt).not.toContain('FILE src/app.ts (前');
+  });
+
+  it('injects companyStyle, seniority calibration, bound hotspot, and roundKind directives', () => {
+    const hotspotSession: InterviewSessionState = {
+      ...BASE_SESSION,
+      companyStyle: 'bytedance',
+      seniority: 'senior',
+      matchedHotspots: [
+        {
+          id: 'hs-byte-1',
+          stack: 'ts_node_nestjs',
+          seniority: 'senior',
+          companyTags: ['bytedance'],
+          title: '事件循环阻塞与背压控制',
+          probeAngle: '指着 startServer 追问高并发下连接队列是否无限堆积。',
+          commonPitfalls: ['只说扩容机器不谈背压', '忽视优雅停机排水'],
+          bonusPoints: ['量化最大并发上限与 P95 抖动', '给出限流拒绝码策略'],
+        },
+      ],
+      blueprint: [
+        {
+          turnIndex: 1,
+          dimension: 'core_flow',
+          label: '极端故障 · 10 倍流量推演',
+          focusPrompt: '10 倍流量施压推演',
+          roundKind: 'stress_test',
+          hotspotId: 'hs-byte-1',
+        },
+      ],
+    };
+
+    const qMsgs = buildQuestionMessages(hotspotSession, 1);
+    const qSys = qMsgs[0]?.content ?? '';
+    expect(qSys).toContain('字节跳动');
+    expect(qSys).toContain('3–5 年资深');
+    expect(qSys).toContain('stress_test');
+    expect(qSys).toContain('事件循环阻塞与背压控制');
+    expect(qSys).toContain('指着 startServer 追问高并发下连接队列是否无限堆积');
+    expect(qSys).toContain('只说扩容机器不谈背压');
+    expect(qSys).toContain('量化最大并发上限与 P95 抖动');
+
+    const streamMsgs = buildStreamingQuestionMessages(hotspotSession, 1);
+    expect(streamMsgs[0]?.content).toContain('字节跳动');
+    expect(streamMsgs[0]?.content).toContain('stress_test');
+
+    const evalMsgs = buildEvaluationMessages(
+      {
+        ...hotspotSession,
+        turns: [],
+      },
+      {
+        turnIndex: 1,
+        question: 'q',
+        intent: 'i',
+        evidence: { filePath: 'src/app.ts', symbolName: 'startServer', startLine: 1, endLine: 20 },
+        codeSnippet: 'export function startServer() {}',
+        isFollowUp: false,
+      },
+      '我们会直接加机器。',
+    );
+    expect(evalMsgs[0]?.content).toContain('3–5 年资深');
+    expect(evalMsgs[0]?.content).toContain('只说扩容机器不谈背压');
+    expect(evalMsgs[0]?.content).toContain('超过 60 分');
+  });
+
+  it('builds pure English prompts and Markdown report for faang_en style', () => {
+    const enSession: InterviewSessionState = {
+      ...BASE_SESSION,
+      companyStyle: 'faang_en',
+      seniority: 'senior',
+      jdText: 'Senior backend engineer building low-latency distributed APIs',
+      focusNote: 'Owned graceful shutdown and backpressure guards',
+      matchedHotspots: [
+        {
+          id: 'hs-en-1',
+          stack: 'ts_node_nestjs',
+          seniority: 'senior',
+          companyTags: ['faang_en'],
+          title: '中文标题不应泄漏到英文提示词',
+          probeAngle: '中文问法不应泄漏到英文提示词',
+          commonPitfalls: ['中文误区不应泄漏'],
+          bonusPoints: ['中文加分点不应泄漏'],
+        },
+      ],
+      blueprint: [
+        {
+          turnIndex: 1,
+          dimension: 'core_flow',
+          label: '10x Load & Failure Stress Test',
+          focusPrompt: 'Stress-test shutdown and load-shedding under 10x traffic.',
+          roundKind: 'stress_test',
+          hotspotId: 'hs-en-1',
+        },
+      ],
+    };
+
+    const dummyTurn = {
+      turnIndex: 1,
+      question: 'How does startServer handle SIGTERM?',
+      intent: 'Graceful shutdown',
+      evidence: { filePath: 'src/app.ts', symbolName: 'startServer', startLine: 1, endLine: 20 },
+      codeSnippet: 'export function startServer() {}',
+      isFollowUp: false,
+    };
+
+    const qMsgs = buildQuestionMessages(enSession, 1);
+    expect(CJK_REGEX.test(qMsgs[0]?.content ?? '')).toBe(false);
+    expect(CJK_REGEX.test(qMsgs[1]?.content ?? '')).toBe(false);
+    expect(qMsgs[0]?.content).toContain('Clarify');
+    expect(qMsgs[0]?.content).toContain('Trade-offs');
+    expect(qMsgs[0]?.content).toContain('Testability');
+
+    const streamMsgs = buildStreamingQuestionMessages(enSession, 1);
+    expect(CJK_REGEX.test(streamMsgs[0]?.content ?? '')).toBe(false);
+    expect(CJK_REGEX.test(streamMsgs[1]?.content ?? '')).toBe(false);
+
+    const evalMsgs = buildEvaluationMessages(enSession, dummyTurn, 'We drain active sockets.');
+    expect(CJK_REGEX.test(evalMsgs[0]?.content ?? '')).toBe(false);
+    expect(CJK_REGEX.test(evalMsgs[1]?.content ?? '')).toBe(false);
+
+    const reportMsgs = buildReportMessages(enSession);
+    expect(CJK_REGEX.test(reportMsgs[0]?.content ?? '')).toBe(false);
+    expect(CJK_REGEX.test(reportMsgs[1]?.content ?? '')).toBe(false);
+
+    const hintMsgs = buildProgressiveHintMessages(enSession, dummyTurn);
+    expect(CJK_REGEX.test(hintMsgs[0]?.content ?? '')).toBe(false);
+    expect(CJK_REGEX.test(hintMsgs[1]?.content ?? '')).toBe(false);
+
+    const enMd = formatReportMarkdown(enSession, {
+      overallScore: 84,
+      summary: 'Strong systems judgment with room for tighter SLO metrics.',
+      strengths: ['Clear boundary reasoning'],
+      blindSpots: [
+        {
+          title: 'Missing drain timeout cap',
+          severity: 'high',
+          analysis: 'SIGTERM handler lacks a bounded shutdown timer.',
+          suggestion: 'Add an abort timer and emit metrics on forced exit.',
+          evidence: { filePath: 'src/app.ts', symbolName: 'startServer', startLine: 1, endLine: 20 },
+        },
+      ],
+      starRewrites: [
+        {
+          title: 'Hardened graceful shutdown',
+          situation: 'Deployments dropped in-flight requests.',
+          task: 'Eliminate dropped traffic on rollout.',
+          action: 'Added SIGTERM draining and unit tests.',
+          result: 'Improved rollout safety ([INSERT_REAL_METRIC]).',
+          markdown: '- **Hardened graceful shutdown**: Added SIGTERM draining and tests.',
+        },
+        {
+          title: 'Improved testability',
+          situation: 'Server startup coupled tightly to I/O.',
+          task: 'Enable deterministic offline tests.',
+          action: 'Injected lifecycle adapters.',
+          result: 'Cut local feedback time ([INSERT_REAL_METRIC]).',
+          markdown: '- **Improved testability**: Injected lifecycle adapters.',
+        },
+      ],
+    });
+    expect(CJK_REGEX.test(enMd)).toBe(false);
+    expect(enMd).toContain('# CodeGrill Interview Diagnostic Report — acme/demo');
+    expect(enMd).toContain('[High Risk] Missing drain timeout cap');
   });
 });

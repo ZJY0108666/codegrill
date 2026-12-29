@@ -1028,4 +1028,99 @@ describe('InterviewService', () => {
       httpStatus: 403,
     });
   });
+
+  it('persists style/seniority/hotspots and runs a pure English faang_en mock interview', async () => {
+    const cjkRegex = /[\u4e00-\u9fa5]/;
+    const analysisWithFp: RepoAnalysisResult = {
+      ...MOCK_ANALYSIS,
+      techStackFingerprints: [
+        {
+          id: 'typescript',
+          label: 'TypeScript',
+          category: 'language',
+          confidence: 0.95,
+          evidence: ['package.json'],
+        },
+        {
+          id: 'redis',
+          label: 'Redis',
+          category: 'cache',
+          confidence: 0.9,
+          evidence: ['package.json'],
+        },
+      ],
+    };
+    const analyzer = {
+      analyze: vi.fn().mockResolvedValue(analysisWithFp),
+    } as unknown as RepoAnalyzerService;
+    const store = new SessionStoreService();
+    const service = new InterviewService(analyzer, new LlmClientService(), store);
+
+    let session = await service.createSession(
+      {
+        repoUrl: 'https://github.com/vercel/swr',
+        jdText: 'Senior backend engineer focused on cache consistency, concurrency, and testability.',
+        targetRole: 'backend',
+        companyStyle: 'faang_en',
+        seniority: 'senior',
+        interviewMode: 'realistic',
+        maxTurns: 4,
+      },
+      'hash-faang-en',
+    );
+
+    expect(session.companyStyle).toBe('faang_en');
+    expect(session.seniority).toBe('senior');
+    expect(session.interviewMode).toBe('realistic');
+    expect(session.matchedHotspots?.length).toBeGreaterThan(0);
+    expect(session.blueprint?.[2]?.roundKind).toBe('stress_test');
+    expect(session.blueprint?.[3]?.roundKind).toBe('retrospective');
+
+    const summaries = await store.listByClient('hash-faang-en');
+    expect(summaries[0]?.companyStyle).toBe('faang_en');
+    expect(summaries[0]?.seniority).toBe('senior');
+    expect(summaries[0]?.interviewMode).toBe('realistic');
+
+    const hints = await service.getTurnHints(session.id, 1);
+    expect(cjkRegex.test(hints.hints.level1)).toBe(false);
+    expect(cjkRegex.test(hints.hints.level2)).toBe(false);
+    expect(cjkRegex.test(hints.hints.level3)).toBe(false);
+
+    for (let i = 1; i <= 4; i += 1) {
+      session = await service.submitAnswer(session.id, {
+        answer:
+          'First I clarify the latency SLO and invariants, then I handle timeout retry backoff, locking trade-offs, and deterministic unit tests.',
+      });
+    }
+
+    expect(session.status).toBe('COMPLETED');
+    for (const turn of session.turns) {
+      expect(cjkRegex.test(turn.question)).toBe(false);
+      expect(cjkRegex.test(turn.intent)).toBe(false);
+      if (turn.evaluation) {
+        expect(cjkRegex.test(turn.evaluation.gapSummary)).toBe(false);
+        expect(cjkRegex.test(turn.evaluation.referenceAnswerHint)).toBe(false);
+        for (const p of turn.evaluation.coveredPoints) {
+          expect(cjkRegex.test(p)).toBe(false);
+        }
+        expect(cjkRegex.test(turn.evaluation.rubric?.scoreRationale ?? '')).toBe(false);
+      }
+    }
+
+    expect(session.report).toBeDefined();
+    expect(cjkRegex.test(session.report?.summary ?? '')).toBe(false);
+    for (const s of session.report?.strengths ?? []) {
+      expect(cjkRegex.test(s)).toBe(false);
+    }
+    for (const spot of session.report?.blindSpots ?? []) {
+      expect(cjkRegex.test(spot.title)).toBe(false);
+      expect(cjkRegex.test(spot.analysis)).toBe(false);
+      expect(cjkRegex.test(spot.suggestion)).toBe(false);
+    }
+    for (const star of session.report?.starRewrites ?? []) {
+      expect(cjkRegex.test(star.title)).toBe(false);
+      expect(cjkRegex.test(star.markdown)).toBe(false);
+    }
+    expect(cjkRegex.test(session.reportMarkdown ?? '')).toBe(false);
+  });
 });

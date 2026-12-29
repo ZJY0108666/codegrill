@@ -51,7 +51,7 @@ import {
 } from '../lib/draft-storage';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { resolveEditorLanguage } from '../lib/code-editor-lang';
-import { LLM_MODE_LABELS } from '../lib/labels';
+import { COMPANY_STYLE_LABELS, LLM_MODE_LABELS, SENIORITY_LABELS } from '../lib/labels';
 import {
   formatSpeechError,
   mergeSpeechTranscript,
@@ -234,7 +234,7 @@ export function InterviewWorkspace({
 
     try {
       const recognition = new Ctor();
-      recognition.lang = 'zh-CN';
+      recognition.lang = session.companyStyle === 'faang_en' ? 'en-US' : 'zh-CN';
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.onresult = (event) => {
@@ -602,8 +602,26 @@ export function InterviewWorkspace({
             第 {session.currentTurn} / {session.maxTurns} 轮
           </span>
           {activeBlueprint && (
-            <span className="hidden truncate rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-zinc-300 md:inline-flex">
+            <span
+              className={`hidden truncate rounded-md border px-2 py-0.5 font-sans text-[11px] md:inline-flex ${
+                activeBlueprint.roundKind === 'stress_test'
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                  : activeBlueprint.roundKind === 'retrospective'
+                    ? 'border-sky-500/35 bg-sky-500/10 text-sky-200'
+                    : 'border-white/[0.08] bg-white/[0.04] text-zinc-300'
+              }`}
+            >
               {activeBlueprint.label}
+            </span>
+          )}
+          {session.companyStyle && session.companyStyle !== 'general' && (
+            <span className="hidden shrink-0 rounded-md border border-blue-400/30 bg-blue-500/10 px-2 py-0.5 font-sans text-[11px] text-blue-200 lg:inline-flex">
+              {COMPANY_STYLE_LABELS[session.companyStyle]}
+            </span>
+          )}
+          {session.seniority && (
+            <span className="hidden shrink-0 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-sans text-[11px] text-zinc-300 xl:inline-flex">
+              {SENIORITY_LABELS[session.seniority]}
             </span>
           )}
           <span className="tabular-nums-text hidden shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 sm:inline-flex">

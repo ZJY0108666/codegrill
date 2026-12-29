@@ -18,6 +18,7 @@ import {
   type CodeChallengeReviewResult,
   type CodeEvidence,
   type CodeSlice,
+  type CompanyStyle,
   type DiagnosticReport,
   type InterviewQuestion,
   type InterviewSessionState,
@@ -40,6 +41,7 @@ import {
   type AnalyzeProgressEvent,
 } from '../repo-analyzer/repo-analyzer.service';
 import { buildInterviewBlueprint } from './blueprint-planner';
+import { matchHotspots } from './hotspot-bank';
 import {
   buildHeuristicCodeReview,
   buildNativeReviewChallenge,
@@ -85,7 +87,10 @@ function delayMs(ms: number): Promise<void> {
 
 const HINT_CONTROL_FLOW_REGEX = /\b(if|return|await|catch|throw|try|for|switch)\b|=>|=/;
 
-function buildFallbackProgressiveHints(turn: InterviewTurnRecord): TurnProgressiveHints {
+function buildFallbackProgressiveHints(
+  turn: InterviewTurnRecord,
+  companyStyle?: CompanyStyle,
+): TurnProgressiveHints {
   const { filePath, symbolName, startLine, endLine } = turn.evidence;
   const highlightStart = turn.codeSlice?.highlightStart ?? startLine;
   const highlightEnd = turn.codeSlice?.highlightEnd ?? endLine;
@@ -103,6 +108,18 @@ function buildFallbackProgressiveHints(turn: InterviewTurnRecord): TurnProgressi
     })
     .slice(0, 2)
     .map((row) => `[L${row.lineNumber}]`);
+
+  if (companyStyle === 'faang_en') {
+    const lineRefEn =
+      candidateLines.length > 0
+        ? `focus near ${candidateLines.join(', ')}`
+        : `inspect branches within [L${highlightStart}-L${highlightEnd}]`;
+    return {
+      level1: `Start by clarifying scope around ${symbolName}: define inputs/outputs and identify the riskiest state transition before jumping to solutions.`,
+      level2: `Open ${filePath} (${symbolName}, [L${highlightStart}-L${highlightEnd}]) and ${lineRefEn} for missing guards on timeout, null, or concurrent updates.`,
+      level3: `Suggested 4-step outline: 1) Clarify ${symbolName}'s contract; 2) Trace the main path near ${candidateLines[0] ?? `[L${highlightStart}]`}; 3) Cover edge/concurrency trade-offs; 4) State testability & measurable SLO metrics.`,
+    };
+  }
 
   const lineRefText =
     candidateLines.length > 0
@@ -193,6 +210,14 @@ export class InterviewService {
       message: '正在基于核心代码生成第 1 轮追问并强校验行号…',
       elapsedMs: Date.now() - startTime,
     });
+    const matchedHotspots = matchHotspots({
+      fingerprints: analysis.techStackFingerprints ?? [],
+      jdText: parsed.data.jdText,
+      targetRole: parsed.data.targetRole,
+      seniority: parsed.data.seniority,
+      companyStyle: parsed.data.companyStyle,
+      limit: Math.max(6, parsed.data.maxTurns),
+    });
     const now = new Date().toISOString();
     const session: InterviewSessionState = {
       id: crypto.randomUUID(),
@@ -201,17 +226,26 @@ export class InterviewService {
       commitSha: analysis.commitSha,
       targetRole: parsed.data.targetRole,
       strictness: parsed.data.strictness,
+      companyStyle: parsed.data.companyStyle,
+      seniority: parsed.data.seniority,
+      interviewMode: parsed.data.interviewMode,
       focusNote: parsed.data.focusNote,
       jdText: parsed.data.jdText,
       status: 'INTERVIEWING',
       currentTurn: 1,
       maxTurns: parsed.data.maxTurns,
       repoAnalysis: analysis,
+      matchedHotspots,
       blueprint: buildInterviewBlueprint(
         analysis,
         parsed.data.maxTurns,
         parsed.data.targetRole,
         parsed.data.jdText,
+        {
+          matchedHotspots,
+          companyStyle: parsed.data.companyStyle,
+          seniority: parsed.data.seniority,
+        },
       ),
       turns: [],
       tokenUsed: 0,
@@ -656,7 +690,7 @@ export class InterviewService {
     let tokensUsed = 0;
 
     if (this.llmClient.getMode() === 'mock') {
-      hints = buildFallbackProgressiveHints(targetTurn);
+      hints = buildFallbackProgressiveHints(targetTurn, session.companyStyle);
     } else {
       try {
         const messages = buildProgressiveHintMessages(session, targetTurn);
@@ -664,9 +698,11 @@ export class InterviewService {
         tokensUsed = res.tokensUsed;
         const rawObj = extractJsonObject(res.rawJson);
         const validated = TurnProgressiveHintsSchema.safeParse(rawObj);
-        hints = validated.success ? validated.data : buildFallbackProgressiveHints(targetTurn);
+        hints = validated.success
+          ? validated.data
+          : buildFallbackProgressiveHints(targetTurn, session.companyStyle);
       } catch {
-        hints = buildFallbackProgressiveHints(targetTurn);
+        hints = buildFallbackProgressiveHints(targetTurn, session.companyStyle);
       }
     }
 
@@ -858,9 +894,18 @@ export class InterviewService {
     answer: string,
     consecutiveSameFile: number,
   ): Promise<{ evaluation: TurnEvaluation; tokensUsed: number }> {
+    const evalOptions = {
+      companyStyle: session.companyStyle,
+      seniority: session.seniority,
+    };
     if (this.llmClient.getMode() === 'mock') {
       return {
-        evaluation: this.llmClient.generateMockEvaluation(turn, answer, consecutiveSameFile),
+        evaluation: this.llmClient.generateMockEvaluation(
+          turn,
+          answer,
+          consecutiveSameFile,
+          evalOptions,
+        ),
         tokensUsed: 0,
       };
     }
@@ -874,12 +919,22 @@ export class InterviewService {
         return { evaluation: validated.data, tokensUsed: res.tokensUsed };
       }
       return {
-        evaluation: this.llmClient.generateMockEvaluation(turn, answer, consecutiveSameFile),
+        evaluation: this.llmClient.generateMockEvaluation(
+          turn,
+          answer,
+          consecutiveSameFile,
+          evalOptions,
+        ),
         tokensUsed: res.tokensUsed,
       };
     } catch {
       return {
-        evaluation: this.llmClient.generateMockEvaluation(turn, answer, consecutiveSameFile),
+        evaluation: this.llmClient.generateMockEvaluation(
+          turn,
+          answer,
+          consecutiveSameFile,
+          evalOptions,
+        ),
         tokensUsed: 0,
       };
     }

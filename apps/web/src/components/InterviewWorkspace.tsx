@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   SubmitAnswerRequestSchema,
   type ApiErrorPayload,
@@ -12,6 +13,7 @@ import {
 } from '@codegrill/shared';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -26,9 +28,6 @@ import {
   RotateCcw,
   Send,
   SkipForward,
-  Sparkles,
-  Terminal,
-  Trophy,
   Zap,
 } from 'lucide-react';
 import { CodeChallengePanel } from './CodeChallengePanel';
@@ -39,8 +38,15 @@ import {
   appendCodePatch,
   composeStructuredAnswer,
 } from '../lib/answer-signals';
+import {
+  buildDraftKey,
+  clearTurnDraft,
+  loadTurnDraft,
+  pruneExpiredDrafts,
+  saveTurnDraft,
+} from '../lib/draft-storage';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
-import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../lib/labels';
+import { LLM_MODE_LABELS } from '../lib/labels';
 
 interface BrowserSpeechRecognitionResultItem {
   transcript: string;
@@ -117,6 +123,7 @@ export function InterviewWorkspace({
   const [rightTab, setRightTab] = useState<'evidence' | 'challenge'>('evidence');
   const [challengesByTurn, setChallengesByTurn] = useState<Record<number, CodeChallenge>>({});
   const [solvedTurns, setSolvedTurns] = useState<Record<number, boolean>>({});
+  const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
 
   const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
 
@@ -136,33 +143,15 @@ export function InterviewWorkspace({
     }
     return null;
   })();
-  const highScoreStreak = (() => {
-    let streak = 0;
-    for (let i = evaluatedList.length - 1; i >= 0; i -= 1) {
-      if ((evaluatedList[i]?.depthScore ?? 0) >= 4) {
-        streak += 1;
-      } else {
-        break;
-      }
-    }
-    return streak;
-  })();
-  const solvedCount = Object.values(solvedTurns).filter(Boolean).length;
 
   useEffect(() => {
+    pruneExpiredDrafts();
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
     };
   }, []);
-
-  useEffect(() => {
-    setShowHint(false);
-    setStructuredFields({ core: '', edge: '', tradeoff: '' });
-    setShowPatchEditor(false);
-    setCodePatch('');
-  }, [session.currentTurn]);
 
   useEffect(() => {
     const win = window as WindowWithSpeech;
@@ -216,28 +205,36 @@ export function InterviewWorkspace({
     }
   };
 
-  const draftKey = `codegrill_draft_${session.id}_${session.currentTurn}`;
+  const draftKey = buildDraftKey(session.id, session.currentTurn);
 
   useEffect(() => {
-    try {
-      const saved = window.sessionStorage.getItem(draftKey);
-      setAnswer(saved ?? '');
-    } catch {
+    setShowHint(false);
+    const saved = loadTurnDraft(session.id, session.currentTurn);
+    if (saved) {
+      setAnswerMode(saved.answerMode);
+      setAnswer(saved.answer);
+      setStructuredFields(saved.structuredFields);
+      setCodePatch(saved.codePatch);
+      setShowPatchEditor(saved.codePatch.trim().length > 0);
+    } else {
+      setAnswerMode('free');
       setAnswer('');
+      setStructuredFields({ core: '', edge: '', tradeoff: '' });
+      setCodePatch('');
+      setShowPatchEditor(false);
     }
-  }, [draftKey]);
+    setLoadedDraftKey(draftKey);
+  }, [draftKey, session.id, session.currentTurn]);
 
   useEffect(() => {
-    try {
-      if (answer) {
-        window.sessionStorage.setItem(draftKey, answer);
-      } else {
-        window.sessionStorage.removeItem(draftKey);
-      }
-    } catch {
-      // Ignore storage quota or private-mode restrictions.
-    }
-  }, [answer, draftKey]);
+    if (loadedDraftKey !== draftKey) return;
+    saveTurnDraft(session.id, session.currentTurn, {
+      answerMode,
+      answer,
+      structuredFields,
+      codePatch,
+    });
+  }, [answer, answerMode, codePatch, draftKey, loadedDraftKey, session.currentTurn, session.id, structuredFields]);
 
   useEffect(() => {
     if (!isStreaming && !isFinishing) {
@@ -309,6 +306,7 @@ export function InterviewWorkspace({
     event?.preventDefault();
     if (isStreaming) return;
 
+    const submittedTurnIndex = session.currentTurn;
     const finalText = overrideAnswer ?? composedAnswer;
     const parsed = SubmitAnswerRequestSchema.safeParse({ answer: finalText });
     if (!parsed.success) {
@@ -379,11 +377,7 @@ export function InterviewWorkspace({
             setStreamingTurnIndex(evt.turnIndex);
             setStreamingText('');
           } else if (evt.type === 'turn_ready') {
-            try {
-              window.sessionStorage.removeItem(draftKey);
-            } catch {
-              // Ignore storage restrictions.
-            }
+            clearTurnDraft(session.id, submittedTurnIndex);
             setAnswer('');
             setStructuredFields({ core: '', edge: '', tradeoff: '' });
             setCodePatch('');
@@ -395,11 +389,7 @@ export function InterviewWorkspace({
             setSelectedTurnIndex(evt.session.currentTurn);
             onSessionUpdate(evt.session);
           } else if (evt.type === 'report_ready') {
-            try {
-              window.sessionStorage.removeItem(draftKey);
-            } catch {
-              // Ignore storage restrictions.
-            }
+            clearTurnDraft(session.id, submittedTurnIndex);
             setAnswer('');
             setStructuredFields({ core: '', edge: '', tradeoff: '' });
             setCodePatch('');
@@ -460,53 +450,61 @@ export function InterviewWorkspace({
   const activeBlueprint = session.blueprint?.find((item) => item.turnIndex === session.currentTurn);
 
   return (
-    <div className="space-y-6">
-      <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-5 py-3.5">
-        <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-          <span className="inline-flex items-center gap-1.5 font-medium text-slate-100">
-            <Terminal className="h-4 w-4 text-emerald-400" />
-            {session.owner}/{session.repo}@{session.commitSha.slice(0, 7)}
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="surface-card flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2 sm:px-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-xs">
+          <Link
+            href="/history"
+            title="返回历史记录"
+            aria-label="返回历史记录"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.03] text-zinc-400 transition-colors duration-150 hover:border-white/[0.16] hover:text-zinc-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </Link>
+          <span className="truncate font-medium text-zinc-100">
+            {session.owner}/{session.repo}
+            <span className="text-zinc-500">@{session.commitSha.slice(0, 7)}</span>
           </span>
-          <span className="tabular-nums-text rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+          <span className="tabular-nums-text shrink-0 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300">
             第 {session.currentTurn} / {session.maxTurns} 轮
           </span>
           {activeBlueprint && (
-            <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-sans text-slate-200">
-              维度：{activeBlueprint.label}
+            <span className="hidden truncate rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-zinc-300 md:inline-flex">
+              {activeBlueprint.label}
             </span>
           )}
-          <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-slate-300">
-            {ROLE_LABELS[session.targetRole]}
-          </span>
-          <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-slate-300">
-            {STRICTNESS_LABELS[session.strictness]}
+          <span className="tabular-nums-text hidden shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 sm:inline-flex">
+            均分{' '}
+            <strong className="text-zinc-100">
+              {avgRubricScore !== null ? `${avgRubricScore}` : '--'}
+            </strong>
           </span>
           {session.llmMode === 'mock' && (
-            <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-sans text-amber-300">
+            <span className="shrink-0 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-sans text-[11px] text-amber-300">
               {LLM_MODE_LABELS.mock}
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {answeredCount >= 1 && (
             <button
               type="button"
               disabled={isStreaming || isFinishing}
               onClick={() => void handleFinishEarly()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isFinishing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Flag className="h-3.5 w-3.5" />
               )}
-              {isFinishing ? `生成报告中 ${elapsedSeconds}s…` : '提前交卷生成报告'}
+              {isFinishing ? `生成中 ${elapsedSeconds}s` : '提前交卷'}
             </button>
           )}
           <button
             type="button"
             onClick={onReset}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.03] px-3 py-1.5 font-mono text-xs text-slate-300 transition hover:bg-white/[0.08] hover:text-white active:scale-[0.98]"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 font-mono text-xs text-zinc-300 transition-colors duration-150 hover:bg-white/[0.07] hover:text-zinc-100 active:scale-[0.98]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             重新开始
@@ -514,56 +512,10 @@ export function InterviewWorkspace({
         </div>
       </div>
 
-      <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-xl px-5 py-3">
-        <div className="flex min-w-[200px] flex-1 items-center gap-3">
-          <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
-            <div
-              className="h-full rounded-full bg-zinc-200 transition-all duration-150"
-              style={{
-                width: `${Math.max(8, Math.min(100, Math.round((session.currentTurn / session.maxTurns) * 100)))}%`,
-              }}
-            />
-          </div>
-          <span className="tabular-nums-text shrink-0 font-mono text-[11px] text-slate-400">
-            {answeredCount}/{session.maxTurns} 已答
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-          <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 text-slate-300">
-            <Sparkles className="h-3 w-3 text-emerald-400" />
-            均分{' '}
-            <strong className="tabular-nums-text text-emerald-300">
-              {avgRubricScore !== null ? `${avgRubricScore}` : '--'}
-            </strong>
-          </span>
-          <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
-              highScoreStreak >= 1
-                ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
-                : 'border-white/[0.08] bg-white/[0.03] text-slate-400'
-            }`}
-          >
-            <Flame className={`h-3 w-3 ${highScoreStreak >= 1 ? 'text-amber-400' : 'text-slate-500'}`} />
-            连击 <strong className="tabular-nums-text">{highScoreStreak}</strong>
-          </span>
-          <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
-              solvedCount >= 1
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-                : 'border-white/[0.08] bg-white/[0.03] text-slate-400'
-            }`}
-          >
-            <Trophy className={`h-3 w-3 ${solvedCount >= 1 ? 'text-emerald-400' : 'text-slate-500'}`} />
-            实战通过 <strong className="tabular-nums-text">{solvedCount}</strong>
-          </span>
-        </div>
-      </div>
-
       {scoreToast && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-4 py-2.5 font-mono text-xs text-emerald-100"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-3.5 py-2 font-mono text-xs text-emerald-100"
         >
           <span className="inline-flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
@@ -581,7 +533,7 @@ export function InterviewWorkspace({
         </div>
       )}
 
-      <div className="surface-card flex rounded-xl p-1 font-mono text-[11px] lg:hidden">
+      <div className="surface-card sticky top-14 z-20 flex shrink-0 rounded-xl p-1 font-mono text-[11px] lg:hidden">
         <button
           type="button"
           onClick={() => setMobileTab('chat')}
@@ -589,7 +541,7 @@ export function InterviewWorkspace({
             mobileTab === 'chat' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400'
           }`}
         >
-          面试 ({session.currentTurn}/{session.maxTurns})
+          对话 ({session.currentTurn}/{session.maxTurns})
         </button>
         <button
           type="button"
@@ -609,21 +561,27 @@ export function InterviewWorkspace({
             setMobileTab('challenge');
             setRightTab('challenge');
           }}
-          className={`flex-1 rounded-lg py-2 font-medium transition-colors duration-150 ${
+          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-colors duration-150 ${
             mobileTab === 'challenge' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400'
           }`}
         >
           代码实战
+          {inspectedTurn && solvedTurns[inspectedTurn.turnIndex] && (
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          )}
         </button>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-12">
         <div
-          className={`surface-card flex-col rounded-xl lg:col-span-7 lg:flex ${
+          className={`surface-card flex-col overflow-hidden rounded-xl lg:col-span-7 lg:flex lg:min-h-0 ${
             mobileTab === 'chat' ? 'flex' : 'hidden'
           }`}
         >
-          <div ref={chatScrollRef} className="max-h-[560px] flex-1 space-y-5 overflow-y-auto p-5">
+          <div
+            ref={chatScrollRef}
+            className="min-h-0 max-h-[52dvh] flex-1 space-y-4 overflow-y-auto p-4 sm:max-h-[58dvh] sm:p-5 lg:max-h-none"
+          >
             {session.turns.map((turn) => {
               const evaluation = turn.evaluation ?? liveEvaluations[turn.turnIndex];
               const isOpen = Boolean(expandedFeedback[turn.turnIndex]);
@@ -651,8 +609,12 @@ export function InterviewWorkspace({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setSelectedTurnIndex(turn.turnIndex)}
-                        className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-sky-300 hover:border-sky-500/60"
+                        onClick={() => {
+                          setSelectedTurnIndex(turn.turnIndex);
+                          setRightTab('evidence');
+                          setMobileTab('code');
+                        }}
+                        className="break-all rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-left text-sky-300 hover:border-sky-500/60"
                       >
                         {turn.evidence.filePath}:L{turn.evidence.startLine}-L{turn.evidence.endLine}
                       </button>
@@ -845,7 +807,10 @@ export function InterviewWorkspace({
             )}
           </div>
 
-          <form onSubmit={handleSubmit} className="border-t border-white/[0.06] p-4 sm:p-5">
+          <form
+            onSubmit={handleSubmit}
+            className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 sm:p-4 lg:max-h-[60%] lg:overflow-y-auto"
+          >
             {isFinishing && (
               <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 font-mono text-xs text-emerald-200">
                 <div className="flex items-center gap-2">
@@ -1116,11 +1081,20 @@ export function InterviewWorkspace({
         </div>
 
         <aside
-          className={`flex-col gap-3 lg:col-span-5 lg:flex ${
+          className={`min-h-0 flex-col gap-3 lg:col-span-5 lg:flex lg:overflow-hidden ${
             mobileTab === 'code' || mobileTab === 'challenge' ? 'flex' : 'hidden'
           }`}
         >
-          <div className="surface-card flex rounded-xl p-1 font-mono text-[11px]">
+          <button
+            type="button"
+            onClick={() => setMobileTab('chat')}
+            className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition-colors duration-150 hover:bg-white/[0.07] hover:text-zinc-100 lg:hidden"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            返回作答
+          </button>
+
+          <div className="surface-card hidden shrink-0 rounded-xl p-1 font-mono text-[11px] lg:flex">
             <button
               type="button"
               onClick={() => setRightTab('evidence')}
@@ -1150,58 +1124,63 @@ export function InterviewWorkspace({
             </button>
           </div>
 
-          {inspectedTurn &&
-            (rightTab === 'evidence' ? (
-              <CodeEvidencePanel
-                turn={inspectedTurn}
-                indexedFile={inspectedFile}
-                importHub={session.repoAnalysis.importHubs?.find(
-                  (h) => h.path === inspectedTurn.evidence.filePath,
-                )}
-                onCiteLine={handleCiteLine}
-                onOpenPatchEditor={handleOpenPatchEditor}
-              />
-            ) : (
-              <CodeChallengePanel
-                apiBaseUrl={apiBaseUrl}
-                sessionId={session.id}
-                turn={inspectedTurn}
-                cachedChallenge={challengesByTurn[inspectedTurn.turnIndex]}
-                onChallengeLoaded={(turnIdx, loaded) =>
-                  setChallengesByTurn((prev) => ({ ...prev, [turnIdx]: loaded }))
-                }
-                onSolved={(turnIdx) =>
-                  setSolvedTurns((prev) => ({ ...prev, [turnIdx]: true }))
-                }
-                onInjectSolution={(injectedCode, summary) => {
-                  setShowPatchEditor(true);
-                  setCodePatch(injectedCode);
-                  const challengePrefix = summary.split('（')[0]?.split('：')[0] ?? summary;
-                  const mergeSummary = (prev: string) => {
-                    const trimmed = prev.trim();
-                    if (!trimmed) return summary;
-                    const lines = trimmed.split('\n');
-                    const existingIdx = lines.findIndex((line) =>
-                      line.startsWith(challengePrefix),
-                    );
-                    if (existingIdx !== -1) {
-                      lines[existingIdx] = summary;
-                      return lines.join('\n');
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {inspectedTurn &&
+              (rightTab === 'evidence' ? (
+                <CodeEvidencePanel
+                  fillHeight
+                  turn={inspectedTurn}
+                  indexedFile={inspectedFile}
+                  importHub={session.repoAnalysis.importHubs?.find(
+                    (h) => h.path === inspectedTurn.evidence.filePath,
+                  )}
+                  onCiteLine={handleCiteLine}
+                  onOpenPatchEditor={handleOpenPatchEditor}
+                />
+              ) : (
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  <CodeChallengePanel
+                    apiBaseUrl={apiBaseUrl}
+                    sessionId={session.id}
+                    turn={inspectedTurn}
+                    cachedChallenge={challengesByTurn[inspectedTurn.turnIndex]}
+                    onChallengeLoaded={(turnIdx, loaded) =>
+                      setChallengesByTurn((prev) => ({ ...prev, [turnIdx]: loaded }))
                     }
-                    return `${trimmed}\n${summary}`;
-                  };
-                  if (answerMode === 'structured') {
-                    setStructuredFields((prev) => ({
-                      ...prev,
-                      core: mergeSummary(prev.core),
-                    }));
-                  } else {
-                    setAnswer(mergeSummary);
-                  }
-                  setMobileTab('chat');
-                }}
-              />
-            ))}
+                    onSolved={(turnIdx) =>
+                      setSolvedTurns((prev) => ({ ...prev, [turnIdx]: true }))
+                    }
+                    onInjectSolution={(injectedCode, summary) => {
+                      setShowPatchEditor(true);
+                      setCodePatch(injectedCode);
+                      const challengePrefix = summary.split('（')[0]?.split('：')[0] ?? summary;
+                      const mergeSummary = (prev: string) => {
+                        const trimmed = prev.trim();
+                        if (!trimmed) return summary;
+                        const lines = trimmed.split('\n');
+                        const existingIdx = lines.findIndex((line) =>
+                          line.startsWith(challengePrefix),
+                        );
+                        if (existingIdx !== -1) {
+                          lines[existingIdx] = summary;
+                          return lines.join('\n');
+                        }
+                        return `${trimmed}\n${summary}`;
+                      };
+                      if (answerMode === 'structured') {
+                        setStructuredFields((prev) => ({
+                          ...prev,
+                          core: mergeSummary(prev.core),
+                        }));
+                      } else {
+                        setAnswer(mergeSummary);
+                      }
+                      setMobileTab('chat');
+                    }}
+                  />
+                </div>
+              ))}
+          </div>
         </aside>
       </div>
     </div>

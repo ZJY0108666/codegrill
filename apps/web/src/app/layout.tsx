@@ -16,7 +16,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="flex min-h-dvh flex-col bg-[var(--bg-canvas)] font-sans text-[var(--text-primary)] antialiased selection:bg-blue-500/25 selection:text-zinc-50">
         <TopNav />
         <div className="flex-1">{children}</div>
-        <footer className="border-t border-[var(--border-subtle)] px-6 py-6 text-center font-mono text-[11px] text-[var(--text-muted)] print:hidden">
+        <footer className="flex h-12 shrink-0 items-center justify-center border-t border-[var(--border-subtle)] px-6 text-center font-mono text-[11px] text-[var(--text-muted)] print:hidden">
           CodeGrill · 纯静态只读 · 诊断结果仅供面试练习参考
         </footer>
       </body>

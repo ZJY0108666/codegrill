@@ -7,11 +7,11 @@ import {
   AlertCircle,
   ArrowRight,
   History,
-  Loader2,
   RotateCcw,
   Search,
   TrendingUp,
 } from 'lucide-react';
+import { HistorySkeleton } from '../../components/Skeletons';
 import { getClientHeaders } from '../../lib/client-id';
 import { formatApiError, formatNetworkError } from '../../lib/error-messages';
 import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../../lib/labels';
@@ -105,12 +105,7 @@ export default function HistoryPage() {
         />
       </div>
 
-      {status === 'loading' && (
-        <div className="surface-card flex items-center justify-center rounded-xl py-20 text-sm text-zinc-400">
-          <Loader2 className="mr-2 h-5 w-5 animate-spin text-zinc-400" />
-          加载历史记录中…
-        </div>
-      )}
+      {status === 'loading' && <HistorySkeleton />}
 
       {status === 'error' && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-200">

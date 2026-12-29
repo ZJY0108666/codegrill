@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { ApiErrorPayload, SharedReportPayload } from '@codegrill/shared';
-import { AlertCircle, ArrowRight, Loader2, RotateCcw, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowRight, RotateCcw, ShieldCheck } from 'lucide-react';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { DiagnosticReportView } from './DiagnosticReportView';
+import { ReportSkeleton } from './Skeletons';
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
@@ -64,12 +65,7 @@ export function SharedReportClient({ shareId }: { shareId: string }) {
         </Link>
       </div>
 
-      {status === 'loading' && (
-        <div className="surface-card flex items-center justify-center rounded-xl py-20 text-sm text-zinc-400">
-          <Loader2 className="mr-2 h-5 w-5 animate-spin text-zinc-400" />
-          加载分享报告中…
-        </div>
-      )}
+      {status === 'loading' && <ReportSkeleton />}
 
       {status === 'error' && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-6 text-sm text-red-200">

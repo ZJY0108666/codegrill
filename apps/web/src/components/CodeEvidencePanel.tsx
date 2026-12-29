@@ -27,6 +27,7 @@ interface CodeEvidencePanelProps {
   importHub?: ImportHub;
   onCiteLine?: (lineNumber: number, content: string) => void;
   onOpenPatchEditor?: (initialCode: string) => void;
+  fillHeight?: boolean;
 }
 
 const CLOZE_SIGNAL_REGEX = /\b(if|return|await|catch|throw|try|match)\b|=>|(?<![=!<>])=(?![=>])/;
@@ -37,6 +38,7 @@ export function CodeEvidencePanel({
   importHub,
   onCiteLine,
   onOpenPatchEditor,
+  fillHeight = false,
 }: CodeEvidencePanelProps) {
   const [expanded, setExpanded] = useState(false);
   const [clozeMode, setClozeMode] = useState(false);
@@ -142,8 +144,12 @@ export function CodeEvidencePanel({
   };
 
   return (
-    <div className="surface-card rounded-xl p-5">
-      <div className="mb-3 flex items-center justify-between gap-2">
+    <div
+      className={`surface-card rounded-xl p-4 sm:p-5 ${
+        fillHeight ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : ''
+      }`}
+    >
+      <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-medium text-zinc-100">
           <Code2 className="h-4 w-4 text-zinc-400" />
           精准代码证据定位
@@ -154,7 +160,7 @@ export function CodeEvidencePanel({
         </span>
       </div>
 
-      <div className="mb-3 space-y-1.5 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-3 font-mono text-xs">
+      <div className="mb-3 shrink-0 space-y-1.5 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-3 font-mono text-xs">
         <div className="flex items-start justify-between gap-2">
           <span className="break-all text-zinc-100">{turn.evidence.filePath}</span>
           {slice?.githubUrl && (
@@ -184,8 +190,12 @@ export function CodeEvidencePanel({
         )}
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2 font-mono text-[10px] text-zinc-500">
+      <div
+        className={`overflow-hidden rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] ${
+          fillHeight ? 'flex min-h-0 flex-1 flex-col' : ''
+        }`}
+      >
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2 font-mono text-[10px] text-zinc-500">
           <span className="tabular-nums-text">
             {expanded
               ? `完整文件 · ${displayLines.length} 行`
@@ -239,7 +249,11 @@ export function CodeEvidencePanel({
           </div>
         </div>
 
-        <div className="max-h-[420px] overflow-auto py-2 font-mono text-[12px] leading-[1.6]">
+        <div
+          className={`overflow-auto py-2 font-mono text-[12px] leading-[1.6] ${
+            fillHeight ? 'max-h-[60dvh] lg:min-h-0 lg:max-h-none lg:flex-1' : 'max-h-[420px]'
+          }`}
+        >
           {displayLines.map((row, lineIdx) => {
             const isHighlighted =
               row.lineNumber >= highlightStart && row.lineNumber <= highlightEnd;

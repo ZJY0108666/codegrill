@@ -4,9 +4,10 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import type { ApiErrorPayload, InterviewSessionState } from '@codegrill/shared';
-import { AlertCircle, ArrowLeft, Loader2, RotateCcw } from 'lucide-react';
+import { AlertCircle, ArrowLeft, RotateCcw } from 'lucide-react';
 import { DiagnosticReportView } from '../../../components/DiagnosticReportView';
 import { InterviewWorkspace } from '../../../components/InterviewWorkspace';
+import { WorkspaceSkeleton } from '../../../components/Skeletons';
 import { formatApiError, formatNetworkError } from '../../../lib/error-messages';
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
@@ -54,24 +55,30 @@ export default function SessionPage() {
     };
   }, [sessionId, retryTick]);
 
-  return (
-    <main className="mx-auto max-w-6xl px-6 pb-20 pt-8">
-      <div className="mb-6 print:hidden">
-        <Link
-          href="/history"
-          className="inline-flex items-center gap-1.5 font-mono text-xs text-zinc-400 transition-colors duration-150 hover:text-zinc-100"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          返回历史记录
-        </Link>
-      </div>
+  const isWorkspaceActive = status === 'ready' && session && session.status !== 'COMPLETED';
+  const isWorkspaceLoading = status === 'loading';
 
-      {status === 'loading' && (
-        <div className="surface-card flex flex-col items-center justify-center rounded-xl py-20 text-sm text-zinc-400">
-          <Loader2 className="mb-3 h-6 w-6 animate-spin text-zinc-400" />
-          正在恢复模拟面试会话…
+  return (
+    <main
+      className={
+        isWorkspaceActive || isWorkspaceLoading
+          ? 'mx-auto flex w-full max-w-7xl flex-col px-4 py-3 sm:px-6 lg:h-[calc(100dvh-6.5rem)] lg:overflow-hidden'
+          : 'mx-auto max-w-6xl px-6 pb-20 pt-8'
+      }
+    >
+      {!isWorkspaceActive && !isWorkspaceLoading && (
+        <div className="mb-6 print:hidden">
+          <Link
+            href="/history"
+            className="inline-flex items-center gap-1.5 font-mono text-xs text-zinc-400 transition-colors duration-150 hover:text-zinc-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            返回历史记录
+          </Link>
         </div>
       )}
+
+      {isWorkspaceLoading && <WorkspaceSkeleton />}
 
       {status === 'error' && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-6 text-sm text-red-200">

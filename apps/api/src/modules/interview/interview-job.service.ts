@@ -1,25 +1,46 @@
 import crypto from 'node:crypto';
-import { Injectable } from '@nestjs/common';
-import { ErrorCode, type SseJobEvent } from '@codegrill/shared';
+import { Injectable, Optional } from '@nestjs/common';
+import {
+  ErrorCode,
+  type InterviewJobSnapshot,
+  type SseJobEvent,
+} from '@codegrill/shared';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
+import { RepoCacheService } from '../repo-analyzer/repo-cache.service';
 import { InterviewService } from './interview.service';
 
 interface JobRecord {
   id: string;
   events: SseJobEvent[];
   subscribers: Set<(evt: SseJobEvent) => void>;
+  snapshot: InterviewJobSnapshot;
   done: boolean;
   expiresAt: number;
 }
 
-const JOB_TTL_MS = 10 * 60_000; // 10 minutes
+const JOB_TTL_MS = 15 * 60_000; // 15 minutes
+const JOB_CACHE_TTL_SECONDS = 15 * 60;
 const MAX_JOBS = 100;
+
+export function jobCacheKey(jobId: string): string {
+  return `codegrill:job:${jobId}`;
+}
 
 @Injectable()
 export class InterviewJobService {
   private readonly jobs = new Map<string, JobRecord>();
 
-  constructor(private readonly interviewService: InterviewService) {}
+  constructor(
+    private readonly interviewService: InterviewService,
+    @Optional() private readonly cache?: RepoCacheService,
+  ) {}
+
+  private persistSnapshot(snapshot: InterviewJobSnapshot): void {
+    if (!this.cache) return;
+    void this.cache
+      .set(jobCacheKey(snapshot.jobId), snapshot, JOB_CACHE_TTL_SECONDS)
+      .catch(() => undefined);
+  }
 
   private prune(): void {
     const now = Date.now();
@@ -37,6 +58,37 @@ export class InterviewJobService {
 
   private emit(job: JobRecord, event: SseJobEvent): void {
     job.events.push(event);
+    const nowIso = new Date().toISOString();
+
+    if (event.type === 'job_stage') {
+      const entry = {
+        stage: event.stage,
+        message: event.message,
+        elapsedMs: event.elapsedMs,
+        ...(event.stats ? { stats: event.stats } : {}),
+      };
+      const existingIdx = job.snapshot.stages.findIndex((item) => item.stage === event.stage);
+      if (existingIdx !== -1) {
+        job.snapshot.stages[existingIdx] = entry;
+      } else {
+        job.snapshot.stages.push(entry);
+      }
+      job.snapshot.updatedAt = nowIso;
+    } else if (event.type === 'job_completed') {
+      job.snapshot.status = 'completed';
+      job.snapshot.sessionId = event.sessionId;
+      job.snapshot.updatedAt = nowIso;
+    } else if (event.type === 'job_error') {
+      job.snapshot.status = 'failed';
+      job.snapshot.error = { code: event.code, message: event.message };
+      job.snapshot.updatedAt = nowIso;
+    }
+
+    this.persistSnapshot({
+      ...job.snapshot,
+      stages: [...job.snapshot.stages],
+    });
+
     for (const listener of job.subscribers) {
       listener(event);
     }
@@ -49,14 +101,22 @@ export class InterviewJobService {
   startJob(rawInput: unknown, clientIdHash: string | null): { jobId: string } {
     this.prune();
     const jobId = crypto.randomUUID();
+    const snapshot: InterviewJobSnapshot = {
+      jobId,
+      status: 'running',
+      stages: [],
+      updatedAt: new Date().toISOString(),
+    };
     const job: JobRecord = {
       id: jobId,
       events: [],
       subscribers: new Set(),
+      snapshot,
       done: false,
       expiresAt: Date.now() + JOB_TTL_MS,
     };
     this.jobs.set(jobId, job);
+    this.persistSnapshot(snapshot);
 
     // Run asynchronously so client immediately receives jobId and subscribes to SSE
     setImmediate(() => {
@@ -64,6 +124,22 @@ export class InterviewJobService {
     });
 
     return { jobId };
+  }
+
+  async getJobSnapshot(jobId: string): Promise<InterviewJobSnapshot | null> {
+    const job = this.jobs.get(jobId);
+    if (job && Date.now() <= job.expiresAt) {
+      return {
+        ...job.snapshot,
+        stages: [...job.snapshot.stages],
+      };
+    }
+
+    if (this.cache) {
+      return this.cache.get<InterviewJobSnapshot>(jobCacheKey(jobId));
+    }
+
+    return null;
   }
 
   private async runJob(

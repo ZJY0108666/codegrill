@@ -1,6 +1,12 @@
+import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import type { InterviewSessionState, SseJobEvent } from '@codegrill/shared';
-import { InterviewJobService } from '../interview-job.service';
+import type {
+  InterviewJobSnapshot,
+  InterviewSessionState,
+  SseJobEvent,
+} from '@codegrill/shared';
+import type { RepoCacheService } from '../../repo-analyzer/repo-cache.service';
+import { InterviewJobService, jobCacheKey } from '../interview-job.service';
 import type { InterviewService } from '../interview.service';
 import { SessionStoreService, hashClientId } from '../session-store.service';
 
@@ -97,6 +103,106 @@ describe('SessionStoreService', () => {
     expect(filteredC1.map((s) => s.id)).toEqual(['s1']);
     expect(filteredC1[0]?.overallScore).toBe(72);
   });
+  it('does not open circuit on non-transient Prisma business errors', async () => {
+    const logs: Array<{ level: string; payload: Record<string, unknown> }> = [];
+    const prismaMock = {
+      interviewSession: {
+        create: vi.fn().mockRejectedValue({ code: 'P2025', message: 'Record not found' }),
+      },
+    } as unknown as PrismaClient;
+
+    const store = SessionStoreService.createForTesting({
+      prisma: prismaMock,
+      failureThreshold: 3,
+      cooldownMs: 30_000,
+      logger: (level, payload) => logs.push({ level, payload }),
+    });
+
+    await store.create(makeSession('biz-1', 'r1'), 'hash-1');
+    await store.create(makeSession('biz-2', 'r2'), 'hash-1');
+    await store.create(makeSession('biz-3', 'r3'), 'hash-1');
+
+    const status = store.getStorageStatus();
+    expect(status.mode).toBe('postgres');
+    expect(status.healthy).toBe(true);
+    expect(status.consecutiveFailures).toBe(0);
+    expect(logs.every((entry) => entry.payload.event === 'prisma_business_error')).toBe(true);
+  });
+
+  it('opens circuit after 3 transient errors and auto-recovers via upsert after cooldown', async () => {
+    let clock = 1_700_000_000_000;
+    const logs: Array<{ level: string; payload: Record<string, unknown> }> = [];
+    const createMock = vi.fn().mockRejectedValue(new Error('Connection refused'));
+    const upsertMock = vi.fn().mockResolvedValue({});
+    const prismaMock = {
+      interviewSession: {
+        create: createMock,
+        upsert: upsertMock,
+      },
+    } as unknown as PrismaClient;
+
+    const store = SessionStoreService.createForTesting({
+      prisma: prismaMock,
+      now: () => clock,
+      failureThreshold: 3,
+      cooldownMs: 30_000,
+      logger: (level, payload) => logs.push({ level, payload }),
+    });
+
+    await store.create(makeSession('s-1', 'r1'), 'hash-1');
+    await store.create(makeSession('s-2', 'r2'), 'hash-1');
+    await store.create(makeSession('s-3', 'r3'), 'hash-1');
+
+    expect(createMock).toHaveBeenCalledTimes(3);
+    const openStatus = store.getStorageStatus();
+    expect(openStatus.mode).toBe('memory_fallback');
+    expect(openStatus.healthy).toBe(false);
+    expect(openStatus.persistent).toBe(false);
+    expect(openStatus.consecutiveFailures).toBe(3);
+    expect(openStatus.retryAt).not.toBeNull();
+    expect(logs.some((entry) => entry.payload.event === 'prisma_circuit_open')).toBe(true);
+
+    // During cooldown window, writes stay in memory without hitting Prisma.
+    clock += 10_000;
+    await store.create(makeSession('s-4', 'r4'), 'hash-1');
+    expect(createMock).toHaveBeenCalledTimes(3);
+    expect(await store.get('s-4')).not.toBeNull();
+
+    // After 30s cooldown expires, update probes Prisma with upsert and resets circuit.
+    clock += 20_000;
+    const session4 = await store.get('s-4');
+    await store.update({ ...session4!, currentTurn: 2 });
+
+    expect(upsertMock).toHaveBeenCalledTimes(1);
+    const recoveredStatus = store.getStorageStatus();
+    expect(recoveredStatus.mode).toBe('postgres');
+    expect(recoveredStatus.healthy).toBe(true);
+    expect(recoveredStatus.consecutiveFailures).toBe(0);
+    expect(recoveredStatus.retryAt).toBeNull();
+    expect(logs.some((entry) => entry.payload.event === 'prisma_recovered')).toBe(true);
+  });
+
+  it('deletes only sessions owned by the matching clientIdHash', async () => {
+    const deleteManyMock = vi.fn().mockResolvedValue({ count: 0 });
+    const prismaMock = {
+      interviewSession: {
+        create: vi.fn().mockResolvedValue({}),
+        deleteMany: deleteManyMock,
+      },
+    } as unknown as PrismaClient;
+
+    const store = SessionStoreService.createForTesting({ prisma: prismaMock });
+    const c1 = hashClientId('owner-client-12345')!;
+    const c2 = hashClientId('other-client-67890')!;
+
+    await store.create(makeSession('del-1', 'demo'), c1);
+    expect(await store.deleteByClient('del-1', c2)).toBe(false);
+    expect(await store.get('del-1')).not.toBeNull();
+
+    expect(await store.deleteByClient('del-1', c1)).toBe(true);
+    expect(await store.get('del-1')).toBeNull();
+    expect(deleteManyMock).toHaveBeenCalledWith({ where: { id: 'del-1', clientIdHash: c1 } });
+  });
 });
 
 describe('InterviewJobService', () => {
@@ -138,5 +244,67 @@ describe('InterviewJobService', () => {
     expect(received.some((e) => e.type === 'job_completed' && e.sessionId === 'job-sess-1')).toBe(
       true,
     );
+  });
+
+  it('dual-writes job snapshots to cache and falls back on getJobSnapshot', async () => {
+    const fakeSession = makeSession('job-sess-cache', 'demo');
+    const cachedMap = new Map<string, InterviewJobSnapshot>();
+    const cacheMock = {
+      set: vi.fn(async (key: string, value: InterviewJobSnapshot) => {
+        cachedMap.set(key, value);
+      }),
+      get: vi.fn(async (key: string) => cachedMap.get(key) ?? null),
+    } as unknown as RepoCacheService;
+
+    const interviewService = {
+      createSession: vi.fn(
+        async (
+          _raw: unknown,
+          _hash: string | null,
+          onProgress?: (evt: { stage: 'fetching_tree'; message: string; elapsedMs: number }) => void,
+        ) => {
+          onProgress?.({ stage: 'fetching_tree', message: 'scan tree', elapsedMs: 40 });
+          return fakeSession;
+        },
+      ),
+    } as unknown as InterviewService;
+
+    const jobService = new InterviewJobService(interviewService, cacheMock);
+    const { jobId } = jobService.startJob({}, null);
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+
+    expect(cacheMock.set).toHaveBeenCalled();
+    const persisted = cachedMap.get(jobCacheKey(jobId));
+    expect(persisted?.status).toBe('completed');
+    expect(persisted?.sessionId).toBe('job-sess-cache');
+    expect(persisted?.stages).toHaveLength(1);
+
+    // Simulate a fresh service instance with empty local memory falling back to cache
+    const freshJobService = new InterviewJobService(interviewService, cacheMock);
+    const restored = await freshJobService.getJobSnapshot(jobId);
+    expect(restored?.status).toBe('completed');
+    expect(restored?.sessionId).toBe('job-sess-cache');
+  });
+
+  it('persists failed job snapshots cleanly', async () => {
+    const cachedMap = new Map<string, InterviewJobSnapshot>();
+    const cacheMock = {
+      set: vi.fn(async (key: string, value: InterviewJobSnapshot) => {
+        cachedMap.set(key, value);
+      }),
+      get: vi.fn(async (key: string) => cachedMap.get(key) ?? null),
+    } as unknown as RepoCacheService;
+
+    const interviewService = {
+      createSession: vi.fn().mockRejectedValue(new Error('boom')),
+    } as unknown as InterviewService;
+
+    const jobService = new InterviewJobService(interviewService, cacheMock);
+    const { jobId } = jobService.startJob({}, null);
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+
+    const snap = await jobService.getJobSnapshot(jobId);
+    expect(snap?.status).toBe('failed');
+    expect(snap?.error?.message).toBe('boom');
   });
 });

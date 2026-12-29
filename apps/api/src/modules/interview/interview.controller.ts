@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
@@ -8,15 +9,15 @@ import {
   Param,
   Post,
   Query,
-  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
-import type { Request, Response } from 'express';
+import type { Response } from 'express';
 import {
   ErrorCode,
   type ApiErrorPayload,
   type CodeChallenge,
+  type InterviewJobSnapshot,
   type InterviewSessionState,
   type InterviewSessionSummary,
   type RetryTurnPracticeResponse,
@@ -91,8 +92,23 @@ export class InterviewController {
     return this.jobService.startJob(body, hashClientId(clientId));
   }
 
+  @Get('jobs/:jobId')
+  async getJobSnapshot(@Param('jobId') jobId: string): Promise<InterviewJobSnapshot> {
+    const snapshot = await this.jobService.getJobSnapshot(jobId);
+    if (!snapshot) {
+      throw toHttpException(
+        new RepoAnalyzerError(
+          ErrorCode.NOT_FOUND,
+          '解析任务不存在或已过期，请重新发起。',
+          404,
+        ),
+      );
+    }
+    return snapshot;
+  }
+
   @Get('jobs/:jobId/stream')
-  streamJob(@Param('jobId') jobId: string, @Req() req: Request, @Res() res: Response): void {
+  async streamJob(@Param('jobId') jobId: string, @Res() res: Response): Promise<void> {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -111,17 +127,53 @@ export class InterviewController {
     );
 
     if (!sub.found) {
-      writeSseEvent(res, {
-        type: 'job_error',
-        code: ErrorCode.NOT_FOUND,
-        message: '解析任务不存在或已过期，请重新发起。',
-      });
+      const cached = await this.jobService.getJobSnapshot(jobId);
+      if (cached) {
+        for (const stage of cached.stages) {
+          writeSseEvent(res, {
+            type: 'job_stage',
+            stage: stage.stage,
+            message: stage.message,
+            elapsedMs: stage.elapsedMs,
+            ...(stage.stats ? { stats: stage.stats } : {}),
+          });
+        }
+      }
+
+      if (cached?.status === 'completed' && cached.sessionId) {
+        try {
+          const session = await this.interviewService.getSession(cached.sessionId);
+          writeSseEvent(res, {
+            type: 'job_completed',
+            sessionId: cached.sessionId,
+            session,
+          });
+        } catch {
+          writeSseEvent(res, {
+            type: 'job_error',
+            code: ErrorCode.NOT_FOUND,
+            message: '解析任务对应的会话不存在或已过期，请重新发起。',
+          });
+        }
+      } else if (cached?.status === 'failed' && cached.error) {
+        writeSseEvent(res, {
+          type: 'job_error',
+          code: cached.error.code,
+          message: cached.error.message,
+        });
+      } else {
+        writeSseEvent(res, {
+          type: 'job_error',
+          code: ErrorCode.NOT_FOUND,
+          message: '解析任务不存在或已过期，请重新发起。',
+        });
+      }
       res.end();
       return;
     }
 
     stopKeepAlive = startSseKeepAlive(res);
-    req.on('close', () => {
+    res.on('close', () => {
       stopKeepAlive();
       sub.unsubscribe();
     });
@@ -145,6 +197,25 @@ export class InterviewController {
   async getOne(@Param('id') id: string): Promise<InterviewSessionState> {
     try {
       return await this.interviewService.getSession(id);
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Delete(':id')
+  @HttpCode(200)
+  async removeOne(
+    @Param('id') id: string,
+    @Headers('x-codegrill-client-id') clientId?: string,
+  ): Promise<{ deleted: true }> {
+    const clientHash = hashClientId(clientId);
+    if (!clientHash) {
+      throw toHttpException(
+        new RepoAnalyzerError(ErrorCode.NOT_FOUND, '未找到可删除的面试记录。', 404),
+      );
+    }
+    try {
+      return await this.interviewService.deleteSession(id, clientHash);
     } catch (error) {
       throw toHttpException(error);
     }

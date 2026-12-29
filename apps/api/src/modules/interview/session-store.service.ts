@@ -10,8 +10,62 @@ interface StoredEntry {
   expiresAt: number;
 }
 
+export interface SessionStoreStorageStatus {
+  mode: 'postgres' | 'memory_fallback' | 'memory_only';
+  healthy: boolean;
+  persistent: boolean;
+  consecutiveFailures: number;
+  retryAt: string | null;
+}
+
+type LogLevel = 'info' | 'warn' | 'error';
+
+export interface SessionStoreTestOptions {
+  prisma?: PrismaClient | null;
+  now?: () => number;
+  failureThreshold?: number;
+  cooldownMs?: number;
+  logger?: (level: LogLevel, payload: Record<string, unknown>) => void;
+}
+
 const SESSION_TTL_MS = 86_400_000 * 7; // 7 days in memory fallback
 const MAX_SESSIONS = 200;
+const DEFAULT_FAILURE_THRESHOLD = 3;
+const DEFAULT_COOLDOWN_MS = 30_000;
+const NON_TRANSIENT_BUSINESS_CODES = new Set(['P2025', 'P2002', 'P2003', 'P2023']);
+
+function defaultJsonLogger(level: LogLevel, payload: Record<string, unknown>): void {
+  const line = JSON.stringify({
+    ts: new Date().toISOString(),
+    level,
+    component: 'SessionStoreService',
+    ...payload,
+  });
+  if (level === 'error') {
+    console.error(line);
+  } else if (level === 'warn') {
+    console.warn(line);
+  } else {
+    console.log(line);
+  }
+}
+
+function extractPrismaErrorInfo(error: unknown): { code?: string; message: string } {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : undefined;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const sanitized = rawMessage
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+  return {
+    ...(code ? { code } : {}),
+    message: sanitized || 'Unknown Prisma error',
+  };
+}
 
 export function hashClientId(rawClientId?: string | null): string | null {
   const trimmed = rawClientId?.trim();
@@ -41,7 +95,12 @@ function toSummary(session: InterviewSessionState): InterviewSessionSummary {
 export class SessionStoreService implements OnModuleDestroy {
   private readonly store = new Map<string, StoredEntry>();
   private readonly prisma: PrismaClient | null = null;
-  private prismaAvailable = true;
+  private consecutiveFailures = 0;
+  private circuitOpenUntil = 0;
+  private failureThreshold = DEFAULT_FAILURE_THRESHOLD;
+  private cooldownMs = DEFAULT_COOLDOWN_MS;
+  private now: () => number = () => Date.now();
+  private logger: (level: LogLevel, payload: Record<string, unknown>) => void = defaultJsonLogger;
 
   constructor() {
     const env = validateEnv(process.env);
@@ -49,13 +108,107 @@ export class SessionStoreService implements OnModuleDestroy {
       this.prisma = new PrismaClient({
         log: [],
       });
-    } else {
-      this.prismaAvailable = false;
     }
   }
 
+  static createForTesting(options: SessionStoreTestOptions): SessionStoreService {
+    const instance = Object.create(SessionStoreService.prototype) as Record<string, unknown>;
+    instance.store = new Map<string, StoredEntry>();
+    instance.prisma = options.prisma ?? null;
+    instance.consecutiveFailures = 0;
+    instance.circuitOpenUntil = 0;
+    instance.failureThreshold = options.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD;
+    instance.cooldownMs = options.cooldownMs ?? DEFAULT_COOLDOWN_MS;
+    instance.now = options.now ?? (() => Date.now());
+    instance.logger = options.logger ?? (() => undefined);
+    return instance as unknown as SessionStoreService;
+  }
+
+  private canAttemptPrisma(): boolean {
+    if (!this.prisma) return false;
+    return this.circuitOpenUntil === 0 || this.now() >= this.circuitOpenUntil;
+  }
+
+  private recordPrismaSuccess(operation: string): void {
+    if (this.consecutiveFailures > 0 || this.circuitOpenUntil > 0) {
+      this.logger('info', {
+        event: 'prisma_recovered',
+        operation,
+        previousFailures: this.consecutiveFailures,
+      });
+    }
+    this.consecutiveFailures = 0;
+    this.circuitOpenUntil = 0;
+  }
+
+  private handlePrismaError(operation: string, error: unknown): void {
+    const { code, message } = extractPrismaErrorInfo(error);
+    if (code && NON_TRANSIENT_BUSINESS_CODES.has(code)) {
+      this.logger('warn', {
+        event: 'prisma_business_error',
+        operation,
+        code,
+        message,
+      });
+      return;
+    }
+
+    this.consecutiveFailures += 1;
+    if (this.consecutiveFailures >= this.failureThreshold) {
+      this.circuitOpenUntil = this.now() + this.cooldownMs;
+      this.logger('error', {
+        event: 'prisma_circuit_open',
+        operation,
+        ...(code ? { code } : {}),
+        message,
+        consecutiveFailures: this.consecutiveFailures,
+        cooldownMs: this.cooldownMs,
+        retryAt: new Date(this.circuitOpenUntil).toISOString(),
+      });
+    } else {
+      this.logger('warn', {
+        event: 'prisma_transient_error',
+        operation,
+        ...(code ? { code } : {}),
+        message,
+        consecutiveFailures: this.consecutiveFailures,
+        failureThreshold: this.failureThreshold,
+      });
+    }
+  }
+
+  getStorageStatus(): SessionStoreStorageStatus {
+    if (!this.prisma) {
+      return {
+        mode: 'memory_only',
+        healthy: true,
+        persistent: false,
+        consecutiveFailures: 0,
+        retryAt: null,
+      };
+    }
+
+    if (this.circuitOpenUntil > this.now()) {
+      return {
+        mode: 'memory_fallback',
+        healthy: false,
+        persistent: false,
+        consecutiveFailures: this.consecutiveFailures,
+        retryAt: new Date(this.circuitOpenUntil).toISOString(),
+      };
+    }
+
+    return {
+      mode: 'postgres',
+      healthy: true,
+      persistent: true,
+      consecutiveFailures: this.consecutiveFailures,
+      retryAt: null,
+    };
+  }
+
   private prune(): void {
-    const now = Date.now();
+    const now = this.now();
     for (const [id, entry] of this.store.entries()) {
       if (now > entry.expiresAt) {
         this.store.delete(id);
@@ -76,10 +229,10 @@ export class SessionStoreService implements OnModuleDestroy {
     this.store.set(session.id, {
       session,
       clientIdHash,
-      expiresAt: Date.now() + SESSION_TTL_MS,
+      expiresAt: this.now() + SESSION_TTL_MS,
     });
 
-    if (this.prisma && this.prismaAvailable) {
+    if (this.canAttemptPrisma() && this.prisma) {
       try {
         await this.prisma.interviewSession.create({
           data: {
@@ -101,8 +254,9 @@ export class SessionStoreService implements OnModuleDestroy {
             tokenUsed: session.tokenUsed,
           },
         });
-      } catch {
-        this.prismaAvailable = false;
+        this.recordPrismaSuccess('create');
+      } catch (error) {
+        this.handlePrismaError('create', error);
       }
     }
 
@@ -112,27 +266,28 @@ export class SessionStoreService implements OnModuleDestroy {
   async get(id: string): Promise<InterviewSessionState | null> {
     const entry = this.store.get(id);
     if (entry) {
-      if (Date.now() > entry.expiresAt) {
+      if (this.now() > entry.expiresAt) {
         this.store.delete(id);
       } else {
         return entry.session;
       }
     }
 
-    if (this.prisma && this.prismaAvailable) {
+    if (this.canAttemptPrisma() && this.prisma) {
       try {
         const row = await this.prisma.interviewSession.findUnique({ where: { id } });
+        this.recordPrismaSuccess('get');
         if (row?.stateJson) {
           const restored = row.stateJson as unknown as InterviewSessionState;
           this.store.set(restored.id, {
             session: restored,
             clientIdHash: row.clientIdHash,
-            expiresAt: Date.now() + SESSION_TTL_MS,
+            expiresAt: this.now() + SESSION_TTL_MS,
           });
           return restored;
         }
-      } catch {
-        this.prismaAvailable = false;
+      } catch (error) {
+        this.handlePrismaError('get', error);
       }
     }
 
@@ -141,30 +296,75 @@ export class SessionStoreService implements OnModuleDestroy {
 
   async update(session: InterviewSessionState): Promise<InterviewSessionState> {
     const existing = this.store.get(session.id);
+    const clientIdHash = existing?.clientIdHash ?? null;
     this.store.set(session.id, {
       session,
-      clientIdHash: existing?.clientIdHash ?? null,
-      expiresAt: Date.now() + SESSION_TTL_MS,
+      clientIdHash,
+      expiresAt: this.now() + SESSION_TTL_MS,
     });
 
-    if (this.prisma && this.prismaAvailable) {
+    if (this.canAttemptPrisma() && this.prisma) {
       try {
-        await this.prisma.interviewSession.update({
+        await this.prisma.interviewSession.upsert({
           where: { id: session.id },
-          data: {
+          update: {
             status: session.status,
             currentTurn: session.currentTurn,
             overallScore: session.report?.overallScore ?? null,
             tokenUsed: session.tokenUsed,
             stateJson: session as unknown as Prisma.InputJsonValue,
           },
+          create: {
+            id: session.id,
+            clientIdHash,
+            owner: session.owner,
+            repo: session.repo,
+            commitSha: session.commitSha,
+            targetRole: session.targetRole,
+            strictness: session.strictness,
+            focusNote: session.focusNote,
+            jdText: session.jdText,
+            status: session.status,
+            currentTurn: session.currentTurn,
+            maxTurns: session.maxTurns,
+            overallScore: session.report?.overallScore ?? null,
+            llmMode: session.llmMode,
+            stateJson: session as unknown as Prisma.InputJsonValue,
+            tokenUsed: session.tokenUsed,
+          },
         });
-      } catch {
-        this.prismaAvailable = false;
+        this.recordPrismaSuccess('update');
+      } catch (error) {
+        this.handlePrismaError('update', error);
       }
     }
 
     return session;
+  }
+
+  async deleteByClient(id: string, clientIdHash: string): Promise<boolean> {
+    let deleted = false;
+    const existing = this.store.get(id);
+    if (existing && existing.clientIdHash === clientIdHash) {
+      this.store.delete(id);
+      deleted = true;
+    }
+
+    if (this.canAttemptPrisma() && this.prisma) {
+      try {
+        const result = await this.prisma.interviewSession.deleteMany({
+          where: { id, clientIdHash },
+        });
+        this.recordPrismaSuccess('deleteByClient');
+        if (result.count > 0) {
+          deleted = true;
+        }
+      } catch (error) {
+        this.handlePrismaError('deleteByClient', error);
+      }
+    }
+
+    return deleted;
   }
 
   async listByClient(
@@ -173,13 +373,14 @@ export class SessionStoreService implements OnModuleDestroy {
   ): Promise<InterviewSessionSummary[]> {
     const normalizedFilter = repoFilter?.trim().toLowerCase() ?? '';
 
-    if (this.prisma && this.prismaAvailable) {
+    if (this.canAttemptPrisma() && this.prisma) {
       try {
         const rows = await this.prisma.interviewSession.findMany({
           where: { clientIdHash },
           orderBy: { createdAt: 'desc' },
           take: 50,
         });
+        this.recordPrismaSuccess('listByClient');
         const summaries = rows.map((row) =>
           toSummary(row.stateJson as unknown as InterviewSessionState),
         );
@@ -188,12 +389,12 @@ export class SessionStoreService implements OnModuleDestroy {
               `${item.owner}/${item.repo}`.toLowerCase().includes(normalizedFilter),
             )
           : summaries;
-      } catch {
-        this.prismaAvailable = false;
+      } catch (error) {
+        this.handlePrismaError('listByClient', error);
       }
     }
 
-    const now = Date.now();
+    const now = this.now();
     const list: InterviewSessionSummary[] = [];
     for (const entry of this.store.values()) {
       if (now > entry.expiresAt) continue;

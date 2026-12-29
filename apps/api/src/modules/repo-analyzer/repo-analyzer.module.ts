@@ -9,6 +9,6 @@ import { RepoCacheService } from './repo-cache.service';
   imports: [RateLimitModule],
   controllers: [RepoAnalyzerController],
   providers: [GitHubClientService, RepoCacheService, RepoAnalyzerService],
-  exports: [RepoAnalyzerService],
+  exports: [RepoAnalyzerService, RepoCacheService],
 })
 export class RepoAnalyzerModule {}

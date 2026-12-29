@@ -11,6 +11,11 @@ describe('HealthController', () => {
     expect(res.service).toBe('codegrill-api');
     expect(res.version).toBe('1.0.0');
     expect(res.telemetry.sessionsCreated).toBe(0);
+    expect(res.storage).toMatchObject({
+      mode: 'memory_only',
+      healthy: true,
+      persistent: false,
+    });
     expect(Number.isNaN(Date.parse(res.timestamp))).toBe(false);
     expect(controller.ready().ready).toBe(true);
   });

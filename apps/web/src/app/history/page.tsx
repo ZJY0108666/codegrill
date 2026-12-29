@@ -7,8 +7,10 @@ import {
   AlertCircle,
   ArrowRight,
   History,
+  Loader2,
   RotateCcw,
   Search,
+  Trash2,
   TrendingUp,
 } from 'lucide-react';
 import { HistorySkeleton } from '../../components/Skeletons';
@@ -23,6 +25,9 @@ export default function HistoryPage() {
   const [repoQuery, setRepoQuery] = useState('');
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [storageFallback, setStorageFallback] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
@@ -30,10 +35,22 @@ export default function HistoryPage() {
     async function load() {
       setStatus('loading');
       setErrorMessage('');
+      setDeleteError('');
       try {
-        const res = await fetch(`${API_BASE_URL}/api/interviews`, {
-          headers: { ...getClientHeaders() },
-        });
+        const [res, healthRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/interviews`, {
+            headers: { ...getClientHeaders() },
+          }),
+          fetch(`${API_BASE_URL}/api/health`).catch(() => null),
+        ]);
+        if (healthRes?.ok) {
+          const health = (await healthRes.json().catch(() => null)) as {
+            storage?: { mode?: string };
+          } | null;
+          if (active) {
+            setStorageFallback(health?.storage?.mode === 'memory_fallback');
+          }
+        }
         if (!res.ok) {
           const errBody = (await res.json().catch(() => null)) as ApiErrorPayload | null;
           if (!active) return;
@@ -56,6 +73,28 @@ export default function HistoryPage() {
       active = false;
     };
   }, [retryTick]);
+
+  const handleDelete = async (id: string) => {
+    if (deletingId) return;
+    setDeletingId(id);
+    setDeleteError('');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/interviews/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { ...getClientHeaders() },
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => null)) as ApiErrorPayload | null;
+        setDeleteError(formatApiError(errBody, res.status, '删除记录'));
+        return;
+      }
+      setSessions((prev) => prev.filter((item) => item.id !== id));
+    } catch {
+      setDeleteError(formatNetworkError('history'));
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = repoQuery.trim().toLowerCase();
@@ -93,6 +132,26 @@ export default function HistoryPage() {
           </p>
         </div>
       </div>
+
+      {storageFallback && (
+        <div
+          role="status"
+          className="mb-4 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+          <span>数据库暂时波动，当前新会话已自动保存在临时内存中，恢复后会自动同步。</span>
+        </div>
+      )}
+
+      {deleteError && (
+        <div
+          role="alert"
+          className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+          <span>{deleteError}</span>
+        </div>
+      )}
 
       <div className="surface-card mb-6 flex items-center gap-2.5 rounded-xl px-4 py-3">
         <Search className="h-4 w-4 shrink-0 text-zinc-500" />
@@ -141,62 +200,82 @@ export default function HistoryPage() {
         <div className="space-y-3">
           {filtered.map((item) => {
             const delta = scoreDeltaById[item.id];
+            const isDeleting = deletingId === item.id;
             return (
-              <Link
+              <div
                 key={item.id}
-                href={`/sessions/${item.id}`}
-                className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-xl p-5 transition-colors duration-150 hover:border-white/[0.16] hover:bg-[var(--bg-elevated)]"
+                className="surface-card flex items-center justify-between gap-3 rounded-xl p-4 transition-colors duration-150 hover:border-white/[0.16] hover:bg-[var(--bg-elevated)] sm:p-5"
               >
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-sm">
-                    <span className="font-medium text-zinc-100">
-                      {item.owner}/{item.repo}
-                    </span>
-                    <span className="rounded-md border border-white/[0.08] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-zinc-400">
-                      {item.commitSha.slice(0, 7)}
-                    </span>
-                    <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-zinc-300">
-                      {ROLE_LABELS[item.targetRole]}
-                    </span>
-                    <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-zinc-300">
-                      {STRICTNESS_LABELS[item.strictness]}
-                    </span>
-                  </div>
-                  <p className="tabular-nums-text mt-1.5 font-mono text-xs text-zinc-500">
-                    {new Date(item.createdAt).toLocaleString('zh-CN')} · 进度 {item.currentTurn}/
-                    {item.maxTurns} 轮
-                    {item.llmMode === 'mock' ? ` · ${LLM_MODE_LABELS.mock}` : ''}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-3 font-mono text-xs">
-                  {item.overallScore !== undefined ? (
-                    <div className="tabular-nums-text flex items-center gap-2">
-                      <span className="text-lg font-semibold text-zinc-100">
-                        {item.overallScore}
+                <Link
+                  href={`/sessions/${item.id}`}
+                  className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-sm">
+                      <span className="break-all font-medium text-zinc-100">
+                        {item.owner}/{item.repo}
                       </span>
-                      <span className="text-zinc-500">/100</span>
-                      {delta !== undefined && (
-                        <span
-                          className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] ${
-                            delta >= 0
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-red-500/15 text-red-300'
-                          }`}
-                        >
-                          <TrendingUp className="h-3 w-3" />
-                          {delta >= 0 ? `+${delta}` : delta}
-                        </span>
-                      )}
+                      <span className="rounded-md border border-white/[0.08] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                        {item.commitSha.slice(0, 7)}
+                      </span>
+                      <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-zinc-300">
+                        {ROLE_LABELS[item.targetRole]}
+                      </span>
+                      <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-zinc-300">
+                        {STRICTNESS_LABELS[item.strictness]}
+                      </span>
                     </div>
+                    <p className="tabular-nums-text mt-1.5 font-mono text-xs text-zinc-500">
+                      {new Date(item.createdAt).toLocaleString('zh-CN')} · 进度 {item.currentTurn}/
+                      {item.maxTurns} 轮
+                      {item.llmMode === 'mock' ? ` · ${LLM_MODE_LABELS.mock}` : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-3 font-mono text-xs">
+                    {item.overallScore !== undefined ? (
+                      <div className="tabular-nums-text flex items-center gap-2">
+                        <span className="text-lg font-semibold text-zinc-100">
+                          {item.overallScore}
+                        </span>
+                        <span className="text-zinc-500">/100</span>
+                        {delta !== undefined && (
+                          <span
+                            className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] ${
+                              delta >= 0
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-red-500/15 text-red-300'
+                            }`}
+                          >
+                            <TrendingUp className="h-3 w-3" />
+                            {delta >= 0 ? `+${delta}` : delta}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-amber-300">
+                        进行中
+                      </span>
+                    )}
+                    <ArrowRight className="h-4 w-4 text-zinc-500" />
+                  </div>
+                </Link>
+
+                <button
+                  type="button"
+                  disabled={Boolean(deletingId)}
+                  onClick={() => void handleDelete(item.id)}
+                  title="删除该条记录"
+                  aria-label={`删除 ${item.owner}/${item.repo} 的面试记录`}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-500 transition-colors duration-150 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isDeleting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-amber-300">
-                      进行中
-                    </span>
+                    <Trash2 className="h-3.5 w-3.5" />
                   )}
-                  <ArrowRight className="h-4 w-4 text-zinc-500" />
-                </div>
-              </Link>
+                </button>
+              </div>
             );
           })}
         </div>

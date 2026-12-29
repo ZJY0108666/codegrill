@@ -113,7 +113,7 @@ function FiveDimRadarChart({
   return (
     <svg
       viewBox="0 0 320 232"
-      className="mx-auto w-full max-w-[340px]"
+      className="radar-svg mx-auto w-full max-w-[340px]"
       role="img"
       aria-label="五维能力评分雷达图（点击切换维度详情）"
     >
@@ -124,6 +124,7 @@ function FiveDimRadarChart({
           fill="none"
           stroke="rgba(148, 163, 184, 0.2)"
           strokeWidth={1}
+          className="radar-ring"
         />
       ))}
 
@@ -139,6 +140,7 @@ function FiveDimRadarChart({
             y2={edge.y}
             stroke={isActive ? 'rgba(52, 211, 153, 0.55)' : 'rgba(148, 163, 184, 0.18)'}
             strokeWidth={isActive ? 1.5 : 1}
+            className="radar-axis"
           />
         );
       })}
@@ -148,6 +150,7 @@ function FiveDimRadarChart({
         fill="rgba(16, 185, 129, 0.2)"
         stroke="#34d399"
         strokeWidth={2}
+        className="radar-polygon"
       />
 
       {dataCoords.map((pt, idx) => {
@@ -162,7 +165,7 @@ function FiveDimRadarChart({
             fill={isActive ? '#6ee7b7' : '#34d399'}
             stroke="#0b0e14"
             strokeWidth={1.75}
-            className="cursor-pointer transition-all duration-150"
+            className="radar-dot cursor-pointer transition-all duration-150"
             onClick={() => onSelectDim(dimKey)}
             onMouseEnter={() => onSelectDim(dimKey)}
           />
@@ -181,7 +184,7 @@ function FiveDimRadarChart({
             y={pos.y}
             textAnchor={anchor}
             dominantBaseline="middle"
-            className={`cursor-pointer text-[10px] transition-colors ${
+            className={`radar-label cursor-pointer text-[10px] transition-colors ${
               isActive ? 'fill-emerald-300 font-semibold' : 'fill-slate-400 hover:fill-slate-200'
             }`}
             onClick={() => onSelectDim(dim.key)}
@@ -348,9 +351,22 @@ export function DiagnosticReportView({
   const hasMoreMenuItems = Boolean(
     session.reportMarkdown || (onReset && !readOnly),
   );
+  const printSecondaryStars = hasEnglishStars
+    ? starLang === 'zh'
+      ? report.englishStarRewrites ?? []
+      : report.starRewrites
+    : [];
+  const printSecondaryStarLang: 'zh' | 'en' = starLang === 'zh' ? 'en' : 'zh';
 
   return (
-    <div className="space-y-6">
+    <div className="report-print-root space-y-6">
+      <div className="hidden items-center justify-between border-b border-zinc-300 pb-2 font-mono text-[11px] text-zinc-500 print:flex">
+        <span>CodeGrill 代码模拟面试诊断报告</span>
+        <span>
+          {session.owner}/{session.repo}@{session.commitSha.slice(0, 7)}
+        </span>
+      </div>
+
       <section className="surface-card report-card flex flex-wrap items-start justify-between gap-4 rounded-xl p-5 sm:p-7">
         <div className="min-w-0 flex-1">
           <p className="break-words font-mono text-xs text-zinc-400">
@@ -557,7 +573,7 @@ export function DiagnosticReportView({
           </div>
 
           {report.dimensionDetails?.[activeDim] && (
-            <div className="mt-5 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-4 text-xs leading-relaxed">
+            <div className="mt-5 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-4 text-xs leading-relaxed print:hidden">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-zinc-100">
@@ -589,6 +605,45 @@ export function DiagnosticReportView({
               </p>
             </div>
           )}
+
+          {report.dimensionDetails && (
+            <div className="mt-4 hidden print:grid print:grid-cols-1 print:gap-2.5">
+              {DIMENSION_LABELS.map((dim) => {
+                const detail = report.dimensionDetails?.[dim.key];
+                if (!detail) return null;
+                return (
+                  <div
+                    key={`print-${dim.key}`}
+                    className="report-card rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs leading-relaxed"
+                  >
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-zinc-100">{dim.label}</span>
+                        <span
+                          className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${GRADE_STYLES[detail.grade]}`}
+                        >
+                          等级 {detail.grade} · {detail.score}/100
+                        </span>
+                      </div>
+                      {detail.evidenceTurns && detail.evidenceTurns.length > 0 && (
+                        <span className="font-mono text-[11px] text-zinc-400">
+                          依据第 {detail.evidenceTurns.join('、')} 轮
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-zinc-300">
+                      <span className="text-zinc-500">扣分归因：</span>
+                      {detail.rationale}
+                    </p>
+                    <p className="mt-1 text-emerald-300/95">
+                      <span className="text-emerald-400">提分动作：</span>
+                      {detail.improvementTip}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
@@ -606,7 +661,7 @@ export function DiagnosticReportView({
           <ShieldAlert className="h-4 w-4 text-amber-400" />
           面试盲区诊断
         </h3>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2 print:grid-cols-1">
           {report.blindSpots.map((spot) => (
             <div
               key={`${spot.title}-${spot.evidence.filePath}`}
@@ -733,6 +788,49 @@ export function DiagnosticReportView({
             </div>
           ))}
         </div>
+        {printSecondaryStars.length > 0 && (
+          <div className="mt-4 hidden space-y-3 print:block">
+            <h4 className="text-sm font-medium text-zinc-100">
+              {printSecondaryStarLang === 'en' ? '简历 STAR 改写（English）' : '简历 STAR 改写（中文）'}
+            </h4>
+            <div className="grid gap-4">
+              {printSecondaryStars.map((star) => (
+                <div
+                  key={`print-${printSecondaryStarLang}-${star.title}`}
+                  className="surface-card report-card rounded-xl p-5"
+                >
+                  <h5 className="mb-3 text-sm font-semibold text-zinc-100">{star.title}</h5>
+                  <dl className="grid gap-2 text-xs text-zinc-300 md:grid-cols-2">
+                    <div className="min-w-0">
+                      <dt className="font-mono text-zinc-500">
+                        {printSecondaryStarLang === 'zh' ? '情境 (S)' : 'Situation'}
+                      </dt>
+                      <dd className="mt-0.5 break-words leading-relaxed">{star.situation}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="font-mono text-zinc-500">
+                        {printSecondaryStarLang === 'zh' ? '任务 (T)' : 'Task'}
+                      </dt>
+                      <dd className="mt-0.5 break-words leading-relaxed">{star.task}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="font-mono text-zinc-500">
+                        {printSecondaryStarLang === 'zh' ? '行动 (A)' : 'Action'}
+                      </dt>
+                      <dd className="mt-0.5 break-words leading-relaxed">{star.action}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="font-mono text-zinc-500">
+                        {printSecondaryStarLang === 'zh' ? '结果 (R)' : 'Result'}
+                      </dt>
+                      <dd className="mt-0.5 break-words leading-relaxed">{star.result}</dd>
+                    </div>
+                  </dl>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {session.turns.length > 0 && (
@@ -747,7 +845,7 @@ export function DiagnosticReportView({
               return (
                 <div
                   key={turn.turnIndex}
-                  className="surface-card rounded-xl px-4 py-3"
+                  className="surface-card report-card rounded-xl px-4 py-3"
                 >
                   <button
                     type="button"
@@ -758,9 +856,9 @@ export function DiagnosticReportView({
                   >
                     <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-xs">
                       {isOpen ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400 print:hidden" />
                       ) : (
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400 print:hidden" />
                       )}
                       <span className="shrink-0 text-zinc-100">第 {turn.turnIndex} 轮</span>
                       {turn.isFollowUp && (
@@ -785,8 +883,13 @@ export function DiagnosticReportView({
                     )}
                   </button>
 
-                  {isOpen && (
-                    <div className="mt-3 space-y-2.5 border-t border-[var(--border-subtle)] pt-3 text-xs leading-relaxed text-zinc-300">
+                  <div
+                    className={
+                      isOpen
+                        ? 'mt-3 space-y-2.5 border-t border-[var(--border-subtle)] pt-3 text-xs leading-relaxed text-zinc-300'
+                        : 'mt-3 hidden space-y-2.5 border-t border-[var(--border-subtle)] pt-3 text-xs leading-relaxed text-zinc-300 print:block'
+                    }
+                  >
                       <p>
                         <span className="font-mono text-zinc-500">追问：</span>
                         {turn.question}
@@ -926,7 +1029,6 @@ export function DiagnosticReportView({
                         );
                       })()}
                     </div>
-                  )}
                 </div>
               );
             })}

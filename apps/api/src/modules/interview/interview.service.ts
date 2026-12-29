@@ -186,6 +186,14 @@ export class InterviewService {
     return this.sessionStore.listByClient(clientIdHash, repoFilter);
   }
 
+  async deleteSession(id: string, clientIdHash: string): Promise<{ deleted: true }> {
+    const deleted = await this.sessionStore.deleteByClient(id, clientIdHash);
+    if (!deleted) {
+      throw new RepoAnalyzerError(ErrorCode.NOT_FOUND, '未找到可删除的面试记录。', 404);
+    }
+    return { deleted: true };
+  }
+
   async getSession(id: string): Promise<InterviewSessionState> {
     const session = await this.sessionStore.get(id);
     if (!session) {

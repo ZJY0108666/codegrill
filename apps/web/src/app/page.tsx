@@ -1,11 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   CreateInterviewRequestSchema,
   type ApiErrorPayload,
+  type InterviewJobSnapshot,
   type InterviewJobStage,
   type InterviewRounds,
   type InterviewStrictness,
@@ -23,9 +24,11 @@ import {
   Network,
   Play,
   RotateCcw,
+  X,
 } from 'lucide-react';
 import { getClientHeaders } from '../lib/client-id';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
+import { clearActiveJob, loadActiveJob, saveActiveJob } from '../lib/job-storage';
 import { ROLE_LABELS } from '../lib/labels';
 
 const SAMPLE_REPOS: Array<{
@@ -122,6 +125,21 @@ interface StartOverride {
   focusNote?: string;
 }
 
+function updateJobUrlParam(jobId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (jobId) {
+      url.searchParams.set('job', jobId);
+    } else {
+      url.searchParams.delete('job');
+    }
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // Ignore history API restrictions.
+  }
+}
+
 export default function HomePage() {
   const router = useRouter();
   const [repoUrl, setRepoUrl] = useState('');
@@ -136,8 +154,217 @@ export default function HomePage() {
   >('idle');
   const [lastAction, setLastAction] = useState<'interview' | 'analyze' | null>(null);
   const [jobProgress, setJobProgress] = useState<JobProgressItem[]>([]);
+  const [resumedNotice, setResumedNotice] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [result, setResult] = useState<RepoAnalysisResult | null>(null);
+
+  const jobAbortRef = useRef<AbortController | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+
+  const clearPendingTimer = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  const clearActiveJobState = useCallback(() => {
+    clearPendingTimer();
+    clearActiveJob();
+    activeJobIdRef.current = null;
+    updateJobUrlParam(null);
+  }, [clearPendingTimer]);
+
+  const subscribeToJob = useCallback(
+    async (
+      jobId: string,
+      options?: { isResume?: boolean; retryAttempt?: number; fallbackToStartOnNotFound?: boolean },
+    ): Promise<'completed' | 'failed' | 'not_found' | 'aborted' | 'disconnected'> => {
+      const retryAttempt = options?.retryAttempt ?? 0;
+      clearPendingTimer();
+      jobAbortRef.current?.abort();
+      const controller = new AbortController();
+      jobAbortRef.current = controller;
+
+      try {
+        const snapshotRes = await fetch(
+          `${API_BASE_URL}/api/interviews/jobs/${encodeURIComponent(jobId)}`,
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return 'aborted';
+
+        if (snapshotRes.status === 404) {
+          clearActiveJobState();
+          setResumedNotice(false);
+          if (options?.fallbackToStartOnNotFound) {
+            return 'not_found';
+          }
+          setStatus('error');
+          setErrorMessage('上次的仓库解析任务已过期或中断，请点击下方「重试」一键重新发起。');
+          return 'not_found';
+        }
+
+        if (snapshotRes.ok) {
+          const snapshot = (await snapshotRes.json()) as InterviewJobSnapshot;
+          if (controller.signal.aborted) return 'aborted';
+
+          if (snapshot.stages.length > 0) {
+            setJobProgress(
+              snapshot.stages.map((item) => ({
+                stage: item.stage,
+                message: item.message,
+                elapsedMs: item.elapsedMs,
+              })),
+            );
+          }
+
+          if (snapshot.status === 'completed' && snapshot.sessionId) {
+            clearActiveJobState();
+            router.push(`/sessions/${snapshot.sessionId}`);
+            return 'completed';
+          }
+
+          if (snapshot.status === 'failed') {
+            clearActiveJobState();
+            setResumedNotice(false);
+            setStatus('error');
+            setErrorMessage(
+              formatApiError(
+                snapshot.error
+                  ? {
+                      code: snapshot.error.code as ApiErrorPayload['code'],
+                      message: snapshot.error.message,
+                    }
+                  : null,
+                500,
+                '解析仓库',
+              ),
+            );
+            return 'failed';
+          }
+        }
+
+        const streamRes = await fetch(
+          `${API_BASE_URL}/api/interviews/jobs/${encodeURIComponent(jobId)}/stream`,
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return 'aborted';
+
+        if (!streamRes.ok || !streamRes.body) {
+          throw new Error(`Stream unavailable: ${streamRes.status}`);
+        }
+
+        const reader = streamRes.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (controller.signal.aborted) return 'aborted';
+          buffer += decoder.decode(value, { stream: true });
+
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            const dataLine = frame
+              .split('\n')
+              .find((line) => line.startsWith('data:'))
+              ?.slice(5)
+              .trim();
+            if (!dataLine) continue;
+
+            const evt = JSON.parse(dataLine) as SseJobEvent;
+            if (evt.type === 'job_stage') {
+              setJobProgress((prev) => {
+                const filtered = prev.filter((item) => item.stage !== evt.stage);
+                return [
+                  ...filtered,
+                  { stage: evt.stage, message: evt.message, elapsedMs: evt.elapsedMs },
+                ];
+              });
+            } else if (evt.type === 'job_completed') {
+              clearActiveJobState();
+              router.push(`/sessions/${evt.sessionId}`);
+              return 'completed';
+            } else if (evt.type === 'job_error') {
+              clearActiveJobState();
+              setResumedNotice(false);
+              setStatus('error');
+              setErrorMessage(
+                formatApiError(
+                  { code: evt.code as ApiErrorPayload['code'], message: evt.message },
+                  500,
+                  '解析仓库',
+                ),
+              );
+              return 'failed';
+            }
+          }
+        }
+
+        if (controller.signal.aborted) return 'aborted';
+        throw new Error('SSE stream ended before completion');
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return 'aborted';
+        }
+
+        if (retryAttempt < 2) {
+          const delayMs = (retryAttempt + 1) * 1000;
+          await new Promise<void>((resolve) => {
+            retryTimerRef.current = window.setTimeout(() => {
+              retryTimerRef.current = null;
+              resolve();
+            }, delayMs);
+          });
+          if (controller.signal.aborted) return 'aborted';
+          setResumedNotice(true);
+          return subscribeToJob(jobId, {
+            isResume: true,
+            retryAttempt: retryAttempt + 1,
+          });
+        }
+
+        setStatus('error');
+        setErrorMessage('解析进度连接意外中断，请点击「重试」恢复进度或重新发起。');
+        return 'disconnected';
+      }
+    },
+    [clearActiveJobState, clearPendingTimer, router],
+  );
+
+  useEffect(() => {
+    const urlJobId = new URLSearchParams(window.location.search).get('job')?.trim() || null;
+    const saved = loadActiveJob();
+    const pendingJobId = urlJobId || saved?.jobId || null;
+
+    if (pendingJobId) {
+      if (saved) {
+        setRepoUrl(saved.repoUrl);
+        setTargetRole(saved.targetRole);
+        setStrictness(saved.strictness);
+        setMaxTurns(saved.maxTurns);
+        setFocusNote(saved.focusNote);
+        setJdText(saved.jdText);
+        setShowFocusNote(Boolean(saved.focusNote.trim()));
+      }
+      setLastAction('interview');
+      setStatus('loading-interview');
+      setResumedNotice(true);
+      setErrorMessage('');
+      activeJobIdRef.current = pendingJobId;
+      updateJobUrlParam(pendingJobId);
+      void subscribeToJob(pendingJobId, { isResume: true, retryAttempt: 0 });
+    }
+
+    return () => {
+      clearPendingTimer();
+      jobAbortRef.current?.abort();
+    };
+  }, [clearPendingTimer, subscribeToJob]);
 
   const validateInput = (override?: StartOverride) => {
     const parsed = CreateInterviewRequestSchema.safeParse({
@@ -162,7 +389,12 @@ export default function HomePage() {
     const data = validateInput(override);
     if (!data) return;
 
+    clearPendingTimer();
+    jobAbortRef.current?.abort();
+    clearActiveJobState();
+
     setStatus('loading-interview');
+    setResumedNotice(false);
     setErrorMessage('');
     setResult(null);
     setJobProgress([]);
@@ -185,58 +417,33 @@ export default function HomePage() {
       }
 
       const { jobId } = (await createRes.json()) as { jobId: string };
-      const streamRes = await fetch(`${API_BASE_URL}/api/interviews/jobs/${jobId}/stream`);
-      if (!streamRes.ok || !streamRes.body) {
-        setStatus('error');
-        setErrorMessage('无法订阅解析进度，请稍后重试。');
-        return;
-      }
+      saveActiveJob({
+        jobId,
+        repoUrl: data.repoUrl,
+        targetRole: data.targetRole,
+        strictness: data.strictness,
+        maxTurns: data.maxTurns,
+        focusNote: data.focusNote,
+        jdText: data.jdText,
+        createdAt: Date.now(),
+      });
+      activeJobIdRef.current = jobId;
+      updateJobUrlParam(jobId);
 
-      const reader = streamRes.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const frames = buffer.split('\n\n');
-        buffer = frames.pop() ?? '';
-
-        for (const frame of frames) {
-          const dataLine = frame
-            .split('\n')
-            .find((line) => line.startsWith('data:'))
-            ?.slice(5)
-            .trim();
-          if (!dataLine) continue;
-
-          const evt = JSON.parse(dataLine) as SseJobEvent;
-          if (evt.type === 'job_stage') {
-            setJobProgress((prev) => {
-              const filtered = prev.filter((item) => item.stage !== evt.stage);
-              return [
-                ...filtered,
-                { stage: evt.stage, message: evt.message, elapsedMs: evt.elapsedMs },
-              ];
-            });
-          } else if (evt.type === 'job_completed') {
-            router.push(`/sessions/${evt.sessionId}`);
-            return;
-          } else if (evt.type === 'job_error') {
-            setStatus('error');
-            setErrorMessage(
-              formatApiError({ code: evt.code as ApiErrorPayload['code'], message: evt.message }, 500, '解析仓库'),
-            );
-            return;
-          }
-        }
-      }
+      await subscribeToJob(jobId, { isResume: false, retryAttempt: 0 });
     } catch {
       setStatus('error');
       setErrorMessage(formatNetworkError('interview'));
     }
+  };
+
+  const handleCancelJob = () => {
+    jobAbortRef.current?.abort();
+    clearActiveJobState();
+    setStatus('idle');
+    setJobProgress([]);
+    setResumedNotice(false);
+    setErrorMessage('');
   };
 
   const handleStartInterview = (event: React.FormEvent) => {
@@ -304,9 +511,40 @@ export default function HomePage() {
   const handleRetry = () => {
     if (lastAction === 'analyze') {
       void handleAnalyzeOnly();
-    } else {
-      void startInterview();
+      return;
     }
+
+    const pendingJobId = activeJobIdRef.current;
+    if (pendingJobId) {
+      setStatus('loading-interview');
+      setErrorMessage('');
+      setResumedNotice(true);
+      void subscribeToJob(pendingJobId, {
+        isResume: true,
+        retryAttempt: 0,
+        fallbackToStartOnNotFound: true,
+      }).then((outcome) => {
+        if (outcome === 'not_found') {
+          const parsed = CreateInterviewRequestSchema.safeParse({
+            repoUrl,
+            targetRole,
+            strictness,
+            maxTurns,
+            focusNote,
+            jdText,
+          });
+          if (parsed.success) {
+            void startInterview();
+          } else {
+            setStatus('error');
+            setErrorMessage('上次的仓库解析任务已过期，请检查仓库链接与 JD 后重新发起。');
+          }
+        }
+      });
+      return;
+    }
+
+    void startInterview();
   };
 
   const isLoading = status === 'loading-interview' || status === 'loading-analyze';
@@ -510,31 +748,51 @@ export default function HomePage() {
               </button>
             </div>
 
-            {status === 'loading-interview' && jobProgress.length > 0 && (
+            {status === 'loading-interview' && (
               <div className="mt-4 space-y-2.5 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-4 font-mono text-xs">
-                {jobProgress.map((item, idx) => {
-                  const isLast = idx === jobProgress.length - 1;
-                  return (
-                    <div key={item.stage} className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-2.5">
-                        {isLast ? (
-                          <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-zinc-300" />
-                        ) : (
-                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                        )}
-                        <div>
-                          <span className="text-zinc-200">{STAGE_LABELS[item.stage]}</span>
-                          <p className="mt-0.5 font-sans text-[11px] text-zinc-500">
-                            {item.message}
-                          </p>
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                  <span className="inline-flex items-center gap-2 text-zinc-200">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-zinc-300" />
+                    {resumedNotice ? '已自动恢复上次未完成的解析进度' : '正在解析仓库并准备首轮问题…'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCancelJob}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-400 transition-colors duration-150 hover:bg-white/[0.07] hover:text-zinc-100"
+                  >
+                    <X className="h-3 w-3" />
+                    取消
+                  </button>
+                </div>
+                {jobProgress.length > 0 ? (
+                  jobProgress.map((item, idx) => {
+                    const isLast = idx === jobProgress.length - 1;
+                    return (
+                      <div key={item.stage} className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          {isLast ? (
+                            <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-zinc-300" />
+                          ) : (
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          )}
+                          <div>
+                            <span className="text-zinc-200">{STAGE_LABELS[item.stage]}</span>
+                            <p className="mt-0.5 font-sans text-[11px] text-zinc-500">
+                              {item.message}
+                            </p>
+                          </div>
                         </div>
+                        <span className="tabular-nums-text shrink-0 text-[10px] text-zinc-500">
+                          {item.elapsedMs}ms
+                        </span>
                       </div>
-                      <span className="tabular-nums-text shrink-0 text-[10px] text-zinc-500">
-                        {item.elapsedMs}ms
-                      </span>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                ) : (
+                  <p className="font-sans text-[11px] text-zinc-500">
+                    正在连接解析任务流，刷新页面也可自动恢复当前进度…
+                  </p>
+                )}
               </div>
             )}
 

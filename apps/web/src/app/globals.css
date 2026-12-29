@@ -48,6 +48,11 @@ h2 {
 }
 
 @media print {
+  @page {
+    size: A4;
+    margin: 14mm 12mm;
+  }
+
   :root {
     color-scheme: light;
     --bg-canvas: #ffffff;
@@ -63,24 +68,133 @@ h2 {
     --accent-primary-fg: #ffffff;
     --accent-focus: #2563eb;
     --accent-focus-ring: rgba(37, 99, 235, 0.2);
-    --status-success: #15803d;
+    --status-success: #047857;
     --status-warning: #b45309;
     --status-danger: #b91c1c;
   }
 
+  html,
   body {
-    background-color: var(--bg-canvas);
-    color: var(--text-primary);
+    background-color: #ffffff !important;
+    color: #111827 !important;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
 
-  .surface-card {
-    box-shadow: none;
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 
-  .report-card {
+  .report-print-root .surface-card,
+  .surface-card {
+    background-color: #ffffff !important;
+    border: 1px solid #d1d5db !important;
+    box-shadow: none !important;
+  }
+
+  .report-print-root .text-zinc-50,
+  .report-print-root .text-zinc-100,
+  .report-print-root .text-zinc-200,
+  .report-print-root .text-slate-100,
+  .report-print-root .text-slate-200 {
+    color: #111827 !important;
+  }
+
+  .report-print-root .text-zinc-300,
+  .report-print-root .text-slate-300 {
+    color: #374151 !important;
+  }
+
+  .report-print-root .text-zinc-400,
+  .report-print-root .text-zinc-500,
+  .report-print-root .text-slate-400,
+  .report-print-root .text-slate-500 {
+    color: #4b5563 !important;
+  }
+
+  .report-print-root [class*="text-emerald-"] {
+    color: #047857 !important;
+  }
+
+  .report-print-root [class*="text-blue-"],
+  .report-print-root [class*="text-sky-"] {
+    color: #1d4ed8 !important;
+  }
+
+  .report-print-root [class*="text-amber-"] {
+    color: #b45309 !important;
+  }
+
+  .report-print-root [class*="text-red-"],
+  .report-print-root [class*="text-rose-"] {
+    color: #b91c1c !important;
+  }
+
+  .report-print-root [class*="border-white/"] {
+    border-color: #e5e7eb !important;
+  }
+
+  .report-print-root [class*="bg-white/"] {
+    background-color: #f3f4f6 !important;
+  }
+
+  .report-print-root [class*="bg-emerald-500/"] {
+    background-color: #ecfdf5 !important;
+    border-color: #a7f3d0 !important;
+  }
+
+  .report-print-root [class*="bg-amber-500/"] {
+    background-color: #fffbeb !important;
+    border-color: #fde68a !important;
+  }
+
+  .report-print-root [class*="bg-red-500/"],
+  .report-print-root [class*="bg-rose-500/"] {
+    background-color: #fef2f2 !important;
+    border-color: #fecaca !important;
+  }
+
+  .report-print-root [class*="bg-sky-500/"] {
+    background-color: #eff6ff !important;
+    border-color: #bfdbfe !important;
+  }
+
+  .radar-svg .radar-ring,
+  .radar-svg .radar-axis {
+    stroke: #cbd5e1 !important;
+  }
+
+  .radar-svg .radar-polygon {
+    fill: rgba(5, 150, 105, 0.16) !important;
+    stroke: #059669 !important;
+  }
+
+  .radar-svg .radar-dot {
+    fill: #059669 !important;
+    stroke: #ffffff !important;
+  }
+
+  .radar-svg .radar-label {
+    fill: #1f2937 !important;
+  }
+
+  .report-card,
+  .print-avoid-break {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  .report-print-root h2,
+  .report-print-root h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .report-print-root pre,
+  .report-print-root code {
+    white-space: pre-wrap;
+    word-break: break-word;
   }
 }

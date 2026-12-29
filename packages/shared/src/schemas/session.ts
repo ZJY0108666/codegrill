@@ -169,6 +169,22 @@ export type InterviewJobStage =
   | 'extracting_ast'
   | 'generating_first_turn';
 
+export interface InterviewJobStageEntry {
+  stage: InterviewJobStage;
+  message: string;
+  elapsedMs: number;
+  stats?: Record<string, number | string>;
+}
+
+export interface InterviewJobSnapshot {
+  jobId: string;
+  status: 'running' | 'completed' | 'failed';
+  stages: InterviewJobStageEntry[];
+  sessionId?: string;
+  error?: { code: string; message: string };
+  updatedAt: string;
+}
+
 export type SseJobEvent =
   | {
       type: 'job_stage';

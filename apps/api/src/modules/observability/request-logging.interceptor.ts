@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Observable, tap } from 'rxjs';
+import { redactSecrets } from '../../common/secret-redactor';
 
 @Injectable()
 export class RequestLoggingInterceptor implements NestInterceptor {
@@ -29,7 +30,7 @@ export class RequestLoggingInterceptor implements NestInterceptor {
 
     const start = Date.now();
     const method = req.method;
-    const reqPath = req.originalUrl?.split('?')[0] ?? req.url;
+    const reqPath = redactSecrets(req.originalUrl?.split('?')[0] ?? req.url);
 
     const emit = (level: 'info' | 'warn' | 'error', statusCode: number, errorCode?: string) => {
       const line = JSON.stringify({
@@ -40,7 +41,7 @@ export class RequestLoggingInterceptor implements NestInterceptor {
         path: reqPath,
         statusCode,
         durationMs: Date.now() - start,
-        ...(errorCode ? { errorCode } : {}),
+        ...(errorCode ? { errorCode: redactSecrets(errorCode) } : {}),
       });
       if (level === 'error') {
         console.error(line);

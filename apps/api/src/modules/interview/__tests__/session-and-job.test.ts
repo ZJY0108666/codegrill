@@ -307,4 +307,34 @@ describe('InterviewJobService', () => {
     expect(snap?.status).toBe('failed');
     expect(snap?.error?.message).toBe('boom');
   });
+
+  it('never stores user PAT in job snapshots and redacts PATs in job_error messages', async () => {
+    const syntheticPat = ['github', 'pat', '11JOB22SNAP33REDACT44OK'].join('_');
+    const cachedMap = new Map<string, InterviewJobSnapshot>();
+    const cacheMock = {
+      set: vi.fn(async (key: string, value: InterviewJobSnapshot) => {
+        cachedMap.set(key, value);
+      }),
+      get: vi.fn(async (key: string) => cachedMap.get(key) ?? null),
+    } as unknown as RepoCacheService;
+
+    const interviewService = {
+      createSession: vi.fn().mockRejectedValue(new Error(`Upstream error with ${syntheticPat}`)),
+    } as unknown as InterviewService;
+
+    const jobService = new InterviewJobService(interviewService, cacheMock);
+    const { jobId } = jobService.startJob({}, null, syntheticPat);
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+
+    const snap = await jobService.getJobSnapshot(jobId);
+    expect(snap?.status).toBe('failed');
+    expect(JSON.stringify(snap)).not.toContain(syntheticPat);
+    expect(snap?.error?.message).toContain('[REDACTED]');
+    expect(interviewService.createSession).toHaveBeenCalledWith(
+      {},
+      null,
+      expect.any(Function),
+      syntheticPat,
+    );
+  });
 });

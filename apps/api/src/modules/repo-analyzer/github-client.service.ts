@@ -57,32 +57,46 @@ export class GitHubClientService {
     this.token = env.GITHUB_TOKEN?.trim() || undefined;
   }
 
-  private buildHeaders(): Record<string, string> {
+  private buildHeaders(tokenOverride?: string): Record<string, string> {
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
       'User-Agent': 'codegrill-analyzer/0.1',
       'X-GitHub-Api-Version': '2022-11-28',
     };
-    if (this.token) {
-      headers.Authorization = `Bearer ${this.token}`;
+    const activeToken = tokenOverride?.trim() || this.token;
+    if (activeToken) {
+      headers.Authorization = `Bearer ${activeToken}`;
     }
     return headers;
   }
 
-  private async requestJson<T>(apiPath: string): Promise<T> {
+  private async requestJson<T>(apiPath: string, tokenOverride?: string): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const hasUserToken = Boolean(tokenOverride?.trim());
     try {
       const response = await fetch(`${GITHUB_API_BASE}${apiPath}`, {
         method: 'GET',
-        headers: this.buildHeaders(),
+        headers: this.buildHeaders(tokenOverride),
         signal: controller.signal,
       });
+
+      if (response.status === 401) {
+        throw new RepoAnalyzerError(
+          ErrorCode.INVALID_REPO_URL,
+          hasUserToken
+            ? 'GitHub 访问令牌无效或已过期，请检查是否复制完整，或重新生成只读 Fine-grained PAT。'
+            : 'GitHub 鉴权失败，请稍后重试。',
+          401,
+        );
+      }
 
       if (response.status === 404) {
         throw new RepoAnalyzerError(
           ErrorCode.INVALID_REPO_URL,
-          '仓库不存在、路径错误，或当前为私有仓库（暂仅支持公开 GitHub 仓库）。',
+          hasUserToken
+            ? '未找到该仓库或当前令牌未被授权访问此仓库，请确认仓库链接正确且已勾选该仓库（Contents: Read-only）。'
+            : '仓库不存在或为私有仓库；若为私有仓库，请展开「私有仓库访问（选填）」填入只读 Fine-grained PAT。',
           404,
         );
       }
@@ -101,7 +115,9 @@ export class GitHubClientService {
         }
         throw new RepoAnalyzerError(
           ErrorCode.INVALID_REPO_URL,
-          '无权访问该 GitHub 资源，请确认仓库为公开状态。',
+          hasUserToken
+            ? '该 GitHub 令牌缺少访问权限，请确认已勾选目标仓库并授予 Contents: Read-only 权限。'
+            : '无权访问该 GitHub 仓库；若为私有仓库，请展开「私有仓库访问（选填）」填入只读 Fine-grained PAT。',
           403,
         );
       }
@@ -137,15 +153,20 @@ export class GitHubClientService {
     }
   }
 
-  async getRepoMetadata(owner: string, repo: string): Promise<GitHubRepoMetadata> {
+  async getRepoMetadata(
+    owner: string,
+    repo: string,
+    tokenOverride?: string,
+  ): Promise<GitHubRepoMetadata> {
     const data = await this.requestJson<RawRepoResponse>(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      tokenOverride,
     );
 
-    if (data.private) {
+    if (data.private && !tokenOverride?.trim()) {
       throw new RepoAnalyzerError(
         ErrorCode.INVALID_REPO_URL,
-        '暂仅支持分析公开 GitHub 仓库，请确认仓库可见性后重试。',
+        '该仓库为私有仓库，请展开「私有仓库访问（选填）」提供你自己的只读 Fine-grained PAT 后再试。',
         403,
       );
     }
@@ -165,13 +186,19 @@ export class GitHubClientService {
       repo,
       defaultBranch: data.default_branch || 'main',
       sizeKb,
-      isPrivate: false,
+      isPrivate: Boolean(data.private),
     };
   }
 
-  async getDefaultBranchSha(owner: string, repo: string, branch: string): Promise<string> {
+  async getDefaultBranchSha(
+    owner: string,
+    repo: string,
+    branch: string,
+    tokenOverride?: string,
+  ): Promise<string> {
     const data = await this.requestJson<RawCommitResponse>(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(branch)}`,
+      tokenOverride,
     );
     if (!data.sha || data.sha.length < 7) {
       throw new RepoAnalyzerError(
@@ -187,9 +214,11 @@ export class GitHubClientService {
     owner: string,
     repo: string,
     commitSha: string,
+    tokenOverride?: string,
   ): Promise<GitHubTreeEntry[]> {
     const data = await this.requestJson<RawTreeResponse>(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(commitSha)}?recursive=1`,
+      tokenOverride,
     );
 
     const blobs: GitHubTreeEntry[] = (data.tree ?? [])
@@ -221,6 +250,7 @@ export class GitHubClientService {
     repo: string,
     filePath: string,
     ref: string,
+    tokenOverride?: string,
   ): Promise<string | null> {
     const encodedPath = filePath
       .split('/')
@@ -229,6 +259,7 @@ export class GitHubClientService {
 
     const data = await this.requestJson<RawContentResponse>(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`,
+      tokenOverride,
     );
 
     if (data.type !== 'file' || typeof data.content !== 'string') {
@@ -250,11 +281,13 @@ export class GitHubClientService {
     owner: string,
     repo: string,
     branch: string,
+    tokenOverride?: string,
   ): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
     try {
       const commits = await this.requestJson<Array<{ sha?: string }>>(
         `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=5`,
+        tokenOverride,
       );
       const shas = commits
         .map((c) => c.sha)
@@ -264,7 +297,10 @@ export class GitHubClientService {
       for (const sha of shas) {
         const detail = await this.requestJson<{
           files?: Array<{ filename?: string }>;
-        }>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(sha)}`);
+        }>(
+          `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(sha)}`,
+          tokenOverride,
+        );
         for (const f of detail.files ?? []) {
           if (f.filename) {
             counts[f.filename] = (counts[f.filename] ?? 0) + 1;

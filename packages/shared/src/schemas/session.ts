@@ -111,6 +111,7 @@ export const InterviewSessionStateSchema = z.object({
   reportMarkdown: z.string().optional(),
   tokenUsed: z.number().int().nonnegative(),
   llmMode: LlmModeSchema,
+  isPrivateRepo: z.boolean().optional().default(false),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -128,6 +129,7 @@ export const InterviewSessionSummarySchema = z.object({
   maxTurns: z.number().int().min(1),
   overallScore: z.number().int().min(0).max(100).optional(),
   llmMode: LlmModeSchema,
+  isPrivateRepo: z.boolean().optional().default(false),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

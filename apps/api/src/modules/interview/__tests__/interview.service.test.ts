@@ -984,4 +984,48 @@ describe('InterviewService', () => {
       jsService.reviewTurnChallenge(jsSession.id, 1, { code: 'function getCache(k) { return k; }' }),
     ).rejects.toMatchObject({ httpStatus: 400 });
   });
+
+  it('blocks public share for private repo sessions and never persists user PAT', async () => {
+    const syntheticPat = ['github', 'pat', '11SESSION22ISOLATION33OK'].join('_');
+    const privateAnalysis: RepoAnalysisResult = {
+      ...MOCK_ANALYSIS,
+      owner: 'acme',
+      repo: 'private-app',
+      isPrivateRepo: true,
+    };
+    const analyzer = {
+      analyze: vi.fn().mockResolvedValue(privateAnalysis),
+    } as unknown as RepoAnalyzerService;
+    const store = new SessionStoreService();
+    const service = new InterviewService(analyzer, new LlmClientService(), store);
+
+    const session = await service.createSession(
+      {
+        repoUrl: 'https://github.com/acme/private-app',
+        jdText: '负责私有业务后端开发与缓存一致性设计，熟悉 TypeScript。',
+        targetRole: 'backend',
+        maxTurns: 4,
+      },
+      'hash-owner-1',
+      undefined,
+      syntheticPat,
+    );
+
+    expect(analyzer.analyze).toHaveBeenCalledWith(
+      expect.any(Object),
+      undefined,
+      syntheticPat,
+    );
+    expect(session.isPrivateRepo).toBe(true);
+    expect(JSON.stringify(session)).not.toContain(syntheticPat);
+
+    const persisted = await store.get(session.id);
+    expect(JSON.stringify(persisted)).not.toContain(syntheticPat);
+    const summaries = await store.listByClient('hash-owner-1');
+    expect(summaries[0]?.isPrivateRepo).toBe(true);
+
+    await expect(service.getSharedReport(session.id)).rejects.toMatchObject({
+      httpStatus: 403,
+    });
+  });
 });

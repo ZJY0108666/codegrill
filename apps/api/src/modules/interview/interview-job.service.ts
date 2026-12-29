@@ -5,6 +5,7 @@ import {
   type InterviewJobSnapshot,
   type SseJobEvent,
 } from '@codegrill/shared';
+import { redactSecrets } from '../../common/secret-redactor';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
 import { RepoCacheService } from '../repo-analyzer/repo-cache.service';
 import { InterviewService } from './interview.service';
@@ -98,7 +99,11 @@ export class InterviewJobService {
     }
   }
 
-  startJob(rawInput: unknown, clientIdHash: string | null): { jobId: string } {
+  startJob(
+    rawInput: unknown,
+    clientIdHash: string | null,
+    githubToken?: string,
+  ): { jobId: string } {
     this.prune();
     const jobId = crypto.randomUUID();
     const snapshot: InterviewJobSnapshot = {
@@ -120,7 +125,7 @@ export class InterviewJobService {
 
     // Run asynchronously so client immediately receives jobId and subscribes to SSE
     setImmediate(() => {
-      void this.runJob(job, rawInput, clientIdHash);
+      void this.runJob(job, rawInput, clientIdHash, githubToken);
     });
 
     return { jobId };
@@ -146,7 +151,9 @@ export class InterviewJobService {
     job: JobRecord,
     rawInput: unknown,
     clientIdHash: string | null,
+    githubToken?: string,
   ): Promise<void> {
+    let ephemeralToken = githubToken;
     try {
       const session = await this.interviewService.createSession(
         rawInput,
@@ -160,6 +167,7 @@ export class InterviewJobService {
             ...(progress.stats ? { stats: progress.stats } : {}),
           });
         },
+        ephemeralToken,
       );
       this.emit(job, {
         type: 'job_completed',
@@ -171,15 +179,19 @@ export class InterviewJobService {
         this.emit(job, {
           type: 'job_error',
           code: error.code,
-          message: error.message,
+          message: redactSecrets(error.message),
         });
       } else {
         this.emit(job, {
           type: 'job_error',
           code: ErrorCode.INTERNAL_ERROR,
-          message: error instanceof Error ? error.message : '创建模拟面试任务失败。',
+          message: redactSecrets(
+            error instanceof Error ? error.message : '创建模拟面试任务失败。',
+          ),
         });
       }
+    } finally {
+      ephemeralToken = undefined;
     }
   }
 

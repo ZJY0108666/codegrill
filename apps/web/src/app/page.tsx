@@ -20,7 +20,9 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  ExternalLink,
   Loader2,
+  Lock,
   Network,
   Play,
   RotateCcw,
@@ -123,6 +125,7 @@ interface StartOverride {
   strictness?: InterviewStrictness;
   maxTurns?: InterviewRounds;
   focusNote?: string;
+  skipPat?: boolean;
 }
 
 function updateJobUrlParam(jobId: string | null): void {
@@ -143,6 +146,8 @@ function updateJobUrlParam(jobId: string | null): void {
 export default function HomePage() {
   const router = useRouter();
   const [repoUrl, setRepoUrl] = useState('');
+  const [showPrivateAccess, setShowPrivateAccess] = useState(false);
+  const [githubPat, setGithubPat] = useState('');
   const [targetRole, setTargetRole] = useState<TargetRole>('fullstack');
   const [strictness, setStrictness] = useState<InterviewStrictness>('standard');
   const [maxTurns, setMaxTurns] = useState<InterviewRounds>(6);
@@ -400,11 +405,13 @@ export default function HomePage() {
     setJobProgress([]);
 
     try {
+      const ephemeralPat = override?.skipPat ? '' : githubPat.trim();
       const createRes = await fetch(`${API_BASE_URL}/api/interviews/jobs`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...getClientHeaders(),
+          ...(ephemeralPat ? { 'x-github-token': ephemeralPat } : {}),
         },
         body: JSON.stringify(data),
       });
@@ -416,6 +423,9 @@ export default function HomePage() {
         return;
       }
 
+      if (ephemeralPat) {
+        setGithubPat('');
+      }
       const { jobId } = (await createRes.json()) as { jobId: string };
       saveActiveJob({
         jobId,
@@ -461,9 +471,13 @@ export default function HomePage() {
     setResult(null);
 
     try {
+      const ephemeralPat = githubPat.trim();
       const response = await fetch(`${API_BASE_URL}/api/repos/analyze`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(ephemeralPat ? { 'x-github-token': ephemeralPat } : {}),
+        },
         body: JSON.stringify({
           repoUrl: data.repoUrl,
           targetRole: data.targetRole,
@@ -478,6 +492,9 @@ export default function HomePage() {
         return;
       }
 
+      if (ephemeralPat) {
+        setGithubPat('');
+      }
       const analyzed = (await response.json()) as RepoAnalysisResult;
       setResult(analyzed);
       setStatus('success');
@@ -505,6 +522,7 @@ export default function HomePage() {
       strictness,
       maxTurns,
       focusNote,
+      skipPat: true,
     });
   };
 
@@ -582,6 +600,68 @@ export default function HomePage() {
                 placeholder="https://github.com/owner/repo 或 .../tree/main/packages/core"
                 className="w-full rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2.5 font-mono text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors duration-150 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20"
               />
+              <div className="mt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPrivateAccess((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400 transition-colors duration-150 hover:text-zinc-200"
+                >
+                  {showPrivateAccess || githubPat.trim().length > 0 ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                  <Lock className="h-3 w-3" />
+                  私有仓库访问（选填）
+                  {githubPat.trim().length > 0 && (
+                    <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                      已填写
+                    </span>
+                  )}
+                </button>
+                {(showPrivateAccess || githubPat.trim().length > 0) && (
+                  <div className="mt-2 space-y-2 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="githubPat" className="text-[11px] font-medium text-zinc-300">
+                        只读 Fine-grained PAT（仅内存使用，用完即焚）
+                      </label>
+                      <a
+                        href="https://github.com/settings/personal-access-tokens/new"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-blue-400 transition-colors duration-150 hover:text-blue-300 hover:underline"
+                      >
+                        去 GitHub 创建只读 PAT
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="githubPat"
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={githubPat}
+                        onChange={(e) => setGithubPat(e.target.value)}
+                        placeholder="粘贴 github_pat_...（不写入浏览器存储或日志）"
+                        className="w-full rounded-md border border-white/[0.08] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20"
+                      />
+                      {githubPat && (
+                        <button
+                          type="button"
+                          onClick={() => setGithubPat('')}
+                          className="shrink-0 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-zinc-400 transition-colors duration-150 hover:bg-white/[0.07] hover:text-zinc-100"
+                        >
+                          清空
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-zinc-500">
+                      权限提示：仅勾选目标仓库 + <code className="text-zinc-300">Contents: Read-only</code>（建议 7 天过期）。令牌不会进入 URL、共享缓存、数据库或本地存储。
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="mb-4">
@@ -888,6 +968,12 @@ export default function HomePage() {
                 <span className="rounded-md border border-white/[0.08] bg-[var(--bg-elevated)] px-2 py-0.5 text-xs font-normal text-zinc-300">
                   {result.defaultBranch}@{result.commitSha.slice(0, 7)}
                 </span>
+                {result.isPrivateRepo && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-sans text-[11px] font-medium text-amber-200">
+                    <Lock className="h-3 w-3" />
+                    私有仓库
+                  </span>
+                )}
                 {result.cached && (
                   <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-sans text-[11px] font-medium text-emerald-300">
                     命中缓存

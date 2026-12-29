@@ -86,6 +86,7 @@ function toSummary(session: InterviewSessionState): InterviewSessionSummary {
     maxTurns: session.maxTurns,
     ...(session.report ? { overallScore: session.report.overallScore } : {}),
     llmMode: session.llmMode,
+    isPrivateRepo: Boolean(session.isPrivateRepo),
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
   };

@@ -49,6 +49,13 @@ async function bootstrap(): Promise<void> {
 
   app.enableCors({
     origin: env.NODE_ENV === 'production' ? (allowedOrigins ?? false) : true,
+    allowedHeaders: [
+      'Content-Type',
+      'x-codegrill-client-id',
+      'x-github-token',
+      'x-request-id',
+      'Authorization',
+    ],
   });
 
   await app.listen(env.API_PORT);

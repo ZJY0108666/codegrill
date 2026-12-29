@@ -2,6 +2,7 @@ import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/co
 import type { Request, Response } from 'express';
 import { ErrorCode, type ApiErrorPayload } from '@codegrill/shared';
 import { RepoAnalyzerError } from '../modules/repo-analyzer/repo-analyzer.errors';
+import { redactSecrets } from './secret-redactor';
 
 interface BodyParserError {
   status?: number;
@@ -83,6 +84,8 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       }
     }
 
+    payload.message = redactSecrets(payload.message);
+
     if (status >= 500) {
       console.error(
         JSON.stringify({
@@ -91,7 +94,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           event: 'UNHANDLED_EXCEPTION',
           requestId,
           method: req.method,
-          path: req.originalUrl?.split('?')[0] ?? req.url,
+          path: redactSecrets(req.originalUrl?.split('?')[0] ?? req.url),
           status,
           errorName: exception instanceof Error ? exception.name : typeof exception,
         }),

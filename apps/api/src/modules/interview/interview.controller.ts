@@ -26,6 +26,7 @@ import {
   type SseJobEvent,
   type TurnHintResponse,
 } from '@codegrill/shared';
+import { parseOptionalGitHubPat } from '../../common/secret-redactor';
 import { RateLimitGuard } from '../rate-limit/rate-limit.guard';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
 import { InterviewJobService } from './interview-job.service';
@@ -90,8 +91,14 @@ export class InterviewController {
   createJob(
     @Body() body: unknown,
     @Headers('x-codegrill-client-id') clientId?: string,
+    @Headers('x-github-token') rawGithubToken?: string,
   ): { jobId: string } {
-    return this.jobService.startJob(body, hashClientId(clientId));
+    try {
+      const githubToken = parseOptionalGitHubPat(rawGithubToken);
+      return this.jobService.startJob(body, hashClientId(clientId), githubToken);
+    } catch (error) {
+      throw toHttpException(error);
+    }
   }
 
   @Get('jobs/:jobId')
@@ -187,9 +194,16 @@ export class InterviewController {
   async create(
     @Body() body: unknown,
     @Headers('x-codegrill-client-id') clientId?: string,
+    @Headers('x-github-token') rawGithubToken?: string,
   ): Promise<InterviewSessionState> {
     try {
-      return await this.interviewService.createSession(body, hashClientId(clientId));
+      const githubToken = parseOptionalGitHubPat(rawGithubToken);
+      return await this.interviewService.createSession(
+        body,
+        hashClientId(clientId),
+        undefined,
+        githubToken,
+      );
     } catch (error) {
       throw toHttpException(error);
     }

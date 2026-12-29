@@ -118,6 +118,7 @@ export const RepoAnalysisResultSchema = z.object({
   importHubs: z.array(ImportHubSchema).optional().default([]),
   repoMap: z.string(),
   estimatedRepoMapTokens: z.number().int().nonnegative(),
+  isPrivateRepo: z.boolean().optional().default(false),
   cached: z.boolean(),
   analyzedAt: z.string(),
 });

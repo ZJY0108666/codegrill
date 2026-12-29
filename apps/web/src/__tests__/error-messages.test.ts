@@ -31,6 +31,9 @@ describe('error-messages helper', () => {
     expect(sanitizeErrorMessage('Repo Map 超过 4000 tokens')).toBe(
       '服务暂时遇到异常，请稍后重试。',
     );
+    const syntheticPat = ['github', 'pat', '11FRONT22MASK33TEST44'].join('_');
+    expect(sanitizeErrorMessage(`令牌错误：Bearer ${syntheticPat}`)).not.toContain(syntheticPat);
+    expect(sanitizeErrorMessage(`令牌错误：Bearer ${syntheticPat}`)).toContain('[REDACTED]');
   });
 
   it('maps API error codes and HTTP statuses cleanly', () => {

@@ -21,6 +21,7 @@ import {
   Flame,
   Gauge,
   Loader2,
+  Lock,
   MessageSquareText,
   MoreHorizontal,
   Printer,
@@ -45,6 +46,7 @@ export interface ReportViewData {
   repo: string;
   commitSha: string;
   maxTurns: number;
+  isPrivateRepo?: boolean;
   report?: DiagnosticReport;
   reportMarkdown?: string;
   turns: Array<
@@ -425,8 +427,14 @@ export function DiagnosticReportView({
           <p className="break-words font-mono text-xs text-zinc-400">
             {displayRoundsLabel} · {session.owner}/{session.repo}@
             {session.commitSha.slice(0, 7)}
-            {readOnly ? ' · 只读分享报告' : ''}
+            {session.isPrivateRepo ? ' · 私有仓库 · 报告仅本地可见' : readOnly ? ' · 只读分享报告' : ''}
           </p>
+          {session.isPrivateRepo && (
+            <span className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] text-amber-200 print:hidden">
+              <Lock className="h-3 w-3" />
+              私有仓库报告仅本地可见，已禁用公开分享链接
+            </span>
+          )}
           <h2 className="mt-1.5 break-words text-2xl font-semibold tracking-tight text-zinc-50">
             面试盲区诊断报告 ·{' '}
             <span className="tabular-nums-text font-mono text-emerald-400">
@@ -470,7 +478,7 @@ export function DiagnosticReportView({
             )}
             {copiedId === 'resume-script' ? '已复制话术' : '复制简历话术'}
           </button>
-          {!readOnly ? (
+          {!readOnly && !session.isPrivateRepo ? (
             <button
               type="button"
               onClick={handleShare}
@@ -537,7 +545,7 @@ export function DiagnosticReportView({
                       复制 Markdown
                     </button>
                   )}
-                  {session.reportMarkdown && !readOnly && (
+                  {session.reportMarkdown && !readOnly && !session.isPrivateRepo && (
                     <button
                       type="button"
                       role="menuitem"

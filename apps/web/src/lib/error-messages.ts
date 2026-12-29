@@ -5,15 +5,19 @@ export type ErrorContext = 'interview' | 'analyze' | 'history' | 'session' | 'st
 const INTERNAL_LEAK_REGEX =
   /pnpm\s+dev|localhost:\d+|127\.0\.0\.1|GITHUB_TOKEN|NEXT_PUBLIC_|启动后端|后端服务|Repo Map/i;
 
+const SECRET_REDACTION_REGEX =
+  /(?:github_pat_[A-Za-z0-9_]{10,}|gh[pousr]_[A-Za-z0-9]{10,}|Bearer\s+[A-Za-z0-9._-]{12,})/gi;
+
 const VERSION_TAG_REGEX = /\bv\d+\.\d+\s*/gi;
 
 export function sanitizeErrorMessage(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (INTERNAL_LEAK_REGEX.test(trimmed)) {
+  const redacted = trimmed.replace(SECRET_REDACTION_REGEX, '[REDACTED]');
+  if (INTERNAL_LEAK_REGEX.test(redacted)) {
     return '服务暂时遇到异常，请稍后重试。';
   }
-  return trimmed.replace(VERSION_TAG_REGEX, '').trim();
+  return redacted.replace(VERSION_TAG_REGEX, '').trim();
 }
 
 export function formatNetworkError(context: ErrorContext = 'interview'): string {

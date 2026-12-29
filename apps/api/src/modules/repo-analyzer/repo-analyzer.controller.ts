@@ -1,5 +1,6 @@
-import { Body, Controller, HttpCode, HttpException, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Headers, HttpCode, HttpException, Post, UseGuards } from '@nestjs/common';
 import { ErrorCode, type ApiErrorPayload, type RepoAnalysisResult } from '@codegrill/shared';
+import { parseOptionalGitHubPat } from '../../common/secret-redactor';
 import { AnalyzeRateLimitGuard } from '../rate-limit/analyze-rate-limit.guard';
 import { RepoAnalyzerError } from './repo-analyzer.errors';
 import { RepoAnalyzerService } from './repo-analyzer.service';
@@ -11,9 +12,13 @@ export class RepoAnalyzerController {
   @Post('analyze')
   @UseGuards(AnalyzeRateLimitGuard)
   @HttpCode(200)
-  async analyze(@Body() body: unknown): Promise<RepoAnalysisResult> {
+  async analyze(
+    @Body() body: unknown,
+    @Headers('x-github-token') rawGithubToken?: string,
+  ): Promise<RepoAnalysisResult> {
     try {
-      return await this.analyzer.analyze(body);
+      const githubToken = parseOptionalGitHubPat(rawGithubToken);
+      return await this.analyzer.analyze(body, undefined, githubToken);
     } catch (error) {
       if (error instanceof RepoAnalyzerError) {
         const payload: ApiErrorPayload = {

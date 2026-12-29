@@ -85,6 +85,7 @@ export class RepoAnalyzerService {
   async analyze(
     rawInput: unknown,
     onProgress?: (evt: AnalyzeProgressEvent) => void,
+    tokenOverride?: string,
   ): Promise<RepoAnalysisResult> {
     const startTime = Date.now();
     const emit = (
@@ -108,30 +109,40 @@ export class RepoAnalyzerService {
         ? `正在核验 ${owner}/${repo}（目录 ${subpath}）仓库信息…`
         : `正在核验 ${owner}/${repo} 仓库信息…`,
     );
-    const metadata = await this.githubClient.getRepoMetadata(owner, repo);
+    const metadata = await this.githubClient.getRepoMetadata(owner, repo, tokenOverride);
     const targetBranch = branch || metadata.defaultBranch;
     const commitSha = await this.githubClient.getDefaultBranchSha(
       owner,
       repo,
       targetBranch,
+      tokenOverride,
     );
 
+    const skipSharedCache = Boolean(tokenOverride?.trim()) || metadata.isPrivate;
     const cacheKey = `codegrill:repo:${owner}/${repo}@${commitSha}:${parsed.data.targetRole}${subpath ? `:${subpath}` : ''}`;
-    const cached = await this.cache.get<RepoAnalysisResult>(cacheKey);
-    if (cached) {
-      emit('extracting_ast', `已命中 ${commitSha.slice(0, 7)} 缓存，跳过重复拉取`, {
-        cached: 'true',
-        coreFiles: cached.indexedFiles.length,
-      });
-      return {
-        ...cached,
-        importHubs: cached.importHubs ?? [],
-        cached: true,
-      };
+    if (!skipSharedCache) {
+      const cached = await this.cache.get<RepoAnalysisResult>(cacheKey);
+      if (cached) {
+        emit('extracting_ast', `已命中 ${commitSha.slice(0, 7)} 缓存，跳过重复拉取`, {
+          cached: 'true',
+          coreFiles: cached.indexedFiles.length,
+        });
+        return {
+          ...cached,
+          importHubs: cached.importHubs ?? [],
+          isPrivateRepo: cached.isPrivateRepo ?? false,
+          cached: true,
+        };
+      }
     }
 
     emit('fetching_tree', `正在扫描 ${targetBranch}@${commitSha.slice(0, 7)} 目录结构…`);
-    const rawTreeEntries = await this.githubClient.getRecursiveTree(owner, repo, commitSha);
+    const rawTreeEntries = await this.githubClient.getRecursiveTree(
+      owner,
+      repo,
+      commitSha,
+      tokenOverride,
+    );
     const treeEntries = subpath
       ? rawTreeEntries.filter((entry) => {
           if (entry.path.startsWith(`${subpath}/`)) return true;
@@ -174,12 +185,12 @@ export class RepoAnalyzerService {
     const [readmeContent, manifests, indexedFileCandidates, hotPaths] = await Promise.all([
       filtered.readmeFile
         ? this.githubClient
-            .getFileContent(owner, repo, filtered.readmeFile.path, commitSha)
+            .getFileContent(owner, repo, filtered.readmeFile.path, commitSha, tokenOverride)
             .catch(() => null)
         : Promise.resolve(null),
       mapWithConcurrency(filtered.manifestFiles, FETCH_CONCURRENCY, async (entry) => {
         const text = await this.githubClient
-          .getFileContent(owner, repo, entry.path, commitSha)
+          .getFileContent(owner, repo, entry.path, commitSha, tokenOverride)
           .catch(() => null);
         if (!text) return null;
         return {
@@ -189,7 +200,7 @@ export class RepoAnalyzerService {
       }),
       mapWithConcurrency(selectedFiles, FETCH_CONCURRENCY, async (file) => {
         const text = await this.githubClient
-          .getFileContent(owner, repo, file.path, commitSha)
+          .getFileContent(owner, repo, file.path, commitSha, tokenOverride)
           .catch(() => null);
         if (!text) return null;
         const symbols = extractSymbols(file.path, file.language, text);
@@ -207,7 +218,9 @@ export class RepoAnalyzerService {
         } satisfies IndexedFile;
       }),
       typeof this.githubClient.getRecentHotPaths === 'function'
-        ? this.githubClient.getRecentHotPaths(owner, repo, targetBranch).catch(() => ({} as Record<string, number>))
+        ? this.githubClient
+            .getRecentHotPaths(owner, repo, targetBranch, tokenOverride)
+            .catch(() => ({} as Record<string, number>))
         : Promise.resolve({} as Record<string, number>),
     ]);
 
@@ -221,7 +234,7 @@ export class RepoAnalyzerService {
     if (rawIndexedFiles.length === 0) {
       throw new RepoAnalyzerError(
         ErrorCode.UNSUPPORTED_REPO,
-        '该仓库未检测到可解析的源码文件（支持 TS/JS/Python/Go/Java/Rust），请更换包含源码的公开仓库。',
+        '该仓库未检测到可解析的源码文件（支持 TS/JS/Python/Go/Java/Rust），请更换包含源码的仓库。',
         422,
       );
     }
@@ -296,11 +309,14 @@ export class RepoAnalyzerService {
       importHubs: importGraph.hubs.slice(0, 5),
       repoMap,
       estimatedRepoMapTokens: estimatedTokens,
+      isPrivateRepo: metadata.isPrivate,
       cached: false,
       analyzedAt: new Date().toISOString(),
     };
 
-    await this.cache.set(cacheKey, result, CACHE_TTL_SECONDS);
+    if (!skipSharedCache) {
+      await this.cache.set(cacheKey, result, CACHE_TTL_SECONDS);
+    }
     return result;
   }
 }

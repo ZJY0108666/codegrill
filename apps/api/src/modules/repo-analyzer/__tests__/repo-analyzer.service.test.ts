@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@codegrill/shared';
-import type { GitHubClientService } from '../github-client.service';
+import { GitHubClientService } from '../github-client.service';
 import { RepoAnalyzerError } from '../repo-analyzer.errors';
 import { RepoAnalyzerService } from '../repo-analyzer.service';
 import { RepoCacheService } from '../repo-cache.service';
@@ -163,5 +163,97 @@ describe('RepoAnalyzerService', () => {
     expect(result.defaultBranch).toBe('canary');
     expect(result.subpath).toBe('packages/core');
     expect(result.indexedFiles.map((f) => f.path)).toEqual(['packages/core/cache.ts']);
+  });
+
+  it('skips shared cache completely for private repos or requests carrying a user PAT', async () => {
+    const github = createMockGitHubClient();
+    vi.mocked(github.getRepoMetadata).mockResolvedValueOnce({
+      owner: 'acme',
+      repo: 'private-core',
+      defaultBranch: 'main',
+      sizeKb: 1_000,
+      isPrivate: true,
+    });
+    const cache = new RepoCacheService();
+    const getSpy = vi.spyOn(cache, 'get');
+    const setSpy = vi.spyOn(cache, 'set');
+    const service = new RepoAnalyzerService(github, cache);
+    const syntheticPat = ['github', 'pat', '11PRIVATE22TOKEN33VALUE44'].join('_');
+
+    const result = await service.analyze(
+      {
+        repoUrl: 'https://github.com/acme/private-core',
+        jdText: '负责核心私有服务端架构与并发一致性设计，熟悉 TypeScript。',
+        targetRole: 'backend',
+      },
+      undefined,
+      syntheticPat,
+    );
+
+    expect(result.isPrivateRepo).toBe(true);
+    expect(result.cached).toBe(false);
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(github.getRepoMetadata).toHaveBeenCalledWith('acme', 'private-core', syntheticPat);
+    expect(github.getRecursiveTree).toHaveBeenCalledWith(
+      'acme',
+      'private-core',
+      'abc1234567890def',
+      syntheticPat,
+    );
+    expect(JSON.stringify(result)).not.toContain(syntheticPat);
+  });
+
+  it('GitHubClientService enforces PAT requirements and maps 401/403 cleanly without leaking token', async () => {
+    const client = new GitHubClientService();
+    const syntheticPat = ['github', 'pat', '11CHECK22STATUS33CODES44'].join('_');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    // Private repo without user PAT -> 403
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ private: true, size: 100, default_branch: 'main' }), {
+        status: 200,
+      }),
+    );
+    await expect(client.getRepoMetadata('acme', 'secret')).rejects.toMatchObject({
+      httpStatus: 403,
+    });
+
+    // Private repo with user PAT -> succeeds and sends Authorization header
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ private: true, size: 100, default_branch: 'main' }), {
+        status: 200,
+      }),
+    );
+    const meta = await client.getRepoMetadata('acme', 'secret', syntheticPat);
+    expect(meta.isPrivate).toBe(true);
+    const sentHeaders = (fetchSpy.mock.calls[1]?.[1]?.headers ?? {}) as Record<string, string>;
+    expect(sentHeaders.Authorization).toBe(`Bearer ${syntheticPat}`);
+
+    // 401 with PAT -> friendly error, no token echo
+    fetchSpy.mockResolvedValueOnce(new Response('{}', { status: 401 }));
+    try {
+      await client.getRepoMetadata('acme', 'secret', syntheticPat);
+      expect.fail('Expected 401');
+    } catch (err) {
+      expect(err).toMatchObject({ httpStatus: 401 });
+      expect((err as Error).message).toContain('无效或已过期');
+      expect((err as Error).message).not.toContain(syntheticPat);
+    }
+
+    // 403 (non-rate-limit) with PAT -> Contents: Read-only guidance, no token echo
+    fetchSpy.mockResolvedValueOnce(
+      new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '4999' } }),
+    );
+    try {
+      await client.getRepoMetadata('acme', 'secret', syntheticPat);
+      expect.fail('Expected 403');
+    } catch (err) {
+      expect(err).toMatchObject({ httpStatus: 403 });
+      expect((err as Error).message).toContain('Contents: Read-only');
+      expect((err as Error).message).not.toContain(syntheticPat);
+    }
+
+    fetchSpy.mockRestore();
   });
 });

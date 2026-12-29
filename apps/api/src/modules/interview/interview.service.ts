@@ -178,6 +178,7 @@ export class InterviewService {
     rawInput: unknown,
     clientIdHash: string | null = null,
     onProgress?: (evt: AnalyzeProgressEvent) => void,
+    githubToken?: string,
   ): Promise<InterviewSessionState> {
     const startTime = Date.now();
     const parsed = CreateInterviewRequestSchema.safeParse(rawInput);
@@ -186,7 +187,7 @@ export class InterviewService {
       throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, message, 400);
     }
 
-    const analysis = await this.repoAnalyzer.analyze(parsed.data, onProgress);
+    const analysis = await this.repoAnalyzer.analyze(parsed.data, onProgress, githubToken);
     onProgress?.({
       stage: 'generating_first_turn',
       message: '正在基于核心代码生成第 1 轮追问并强校验行号…',
@@ -215,6 +216,7 @@ export class InterviewService {
       turns: [],
       tokenUsed: 0,
       llmMode: this.llmClient.getMode(),
+      isPrivateRepo: Boolean(analysis.isPrivateRepo),
       createdAt: now,
       updatedAt: now,
     };
@@ -258,6 +260,13 @@ export class InterviewService {
 
   async getSharedReport(id: string): Promise<SharedReportPayload> {
     const session = await this.getSession(id);
+    if (session.isPrivateRepo || session.repoAnalysis.isPrivateRepo) {
+      throw new RepoAnalyzerError(
+        ErrorCode.INVALID_REPO_URL,
+        '私有仓库生成的诊断报告仅限本人本地查看，不支持公开只读分享链接。',
+        403,
+      );
+    }
     if (session.status !== 'COMPLETED' || !session.report || !session.reportMarkdown) {
       throw new RepoAnalyzerError(
         ErrorCode.INTERNAL_ERROR,

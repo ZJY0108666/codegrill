@@ -433,4 +433,131 @@ describe('prompt-builder', () => {
     expect(enRealisticMsgs[0]?.content).toContain('Natural conversational transition');
     expect(enRealisticMsgs[0]?.content).toContain('<<<CODEGRILL_META>>>');
   });
+
+  it('includes durationSec and hotspots in report prompts and formats new Markdown sections in ZH and faang_en', () => {
+    const sessionWithMeta: InterviewSessionState = {
+      ...BASE_SESSION,
+      matchedHotspots: [
+        {
+          id: 'hs-1',
+          stack: 'ts_node_nestjs',
+          seniority: 'senior',
+          companyTags: ['bytedance'],
+          title: '优雅停机与连接排水',
+          probeAngle: '检查 SIGTERM 排水超时上限。',
+          commonPitfalls: ['未设置超时强杀'],
+          bonusPoints: ['量化排水窗口'],
+        },
+      ],
+      turns: [
+        {
+          turnIndex: 1,
+          question: 'Q1',
+          intent: 'I1',
+          evidence: { filePath: 'src/app.ts', symbolName: 'startServer', startLine: 1, endLine: 20 },
+          codeSnippet: '',
+          isFollowUp: false,
+          durationSec: 195,
+          userAnswer: '先关闭监听端口再排水。',
+        },
+      ],
+    };
+
+    const reportMsgs = buildReportMessages(sessionWithMeta);
+    expect(reportMsgs[1]?.content).toContain('耗时 195s');
+    expect(reportMsgs[1]?.content).toContain('hs-1');
+
+    const baseReport: DiagnosticReport = {
+      overallScore: 81,
+      summary: 'Good overall engineering depth.',
+      strengths: ['Clear structure'],
+      blindSpots: [
+        {
+          title: 'Shutdown timer missing',
+          severity: 'high',
+          analysis: 'Missing bounded timer.',
+          suggestion: 'Add AbortController timeout.',
+          evidence: { filePath: 'src/app.ts', symbolName: 'startServer', startLine: 1, endLine: 20 },
+        },
+      ],
+      starRewrites: [
+        {
+          title: 'Shutdown hardening',
+          situation: 'Deploy drops requests.',
+          task: 'Eliminate drops.',
+          action: 'Added graceful drain.',
+          result: 'Safer rollouts ([INSERT_REAL_METRIC]).',
+          markdown: '- **Shutdown hardening**: Added graceful drain.',
+        },
+        {
+          title: 'Testability cleanup',
+          situation: 'Tightly coupled bootstrap.',
+          task: 'Enable offline tests.',
+          action: 'Extracted adapters.',
+          result: 'Faster tests ([INSERT_REAL_METRIC]).',
+          markdown: '- **Testability cleanup**: Extracted adapters.',
+        },
+      ],
+      hotspotCoverage: [
+        {
+          hotspotId: 'hs-1',
+          title: '优雅停机与连接排水',
+          stack: 'ts_node_nestjs',
+          status: 'partial',
+          evidenceFilePath: 'src/app.ts',
+          turnIndex: 1,
+          gapAndTip: '补充最大排水超时保护与指标上报。',
+        },
+      ],
+      seniorityBenchmark: {
+        targetSeniority: 'senior',
+        companyStyle: 'bytedance',
+        verdict: 'hire',
+        avgTurnDurationSec: 195,
+        overSoftLimitTurns: [1],
+        depthTrend: '4 → 4 · 稳定输出',
+        paceComment: '第 1 轮略超 3 分钟，建议先给结论。',
+        nextActionSummary: '巩固故障超时与容量估算。',
+      },
+    };
+
+    const zhMd = formatReportMarkdown(sessionWithMeta, baseReport);
+    expect(zhMd).toContain('## 职级对标与表达节奏点评');
+    expect(zhMd).toContain('## 高频考点命中图谱');
+    expect(zhMd).toContain('推荐录用');
+    expect(zhMd).toContain('优雅停机与连接排水');
+    expect(zhMd).toContain('部分覆盖');
+
+    const enMd = formatReportMarkdown(
+      { ...sessionWithMeta, companyStyle: 'faang_en' },
+      {
+        ...baseReport,
+        hotspotCoverage: [
+          {
+            hotspotId: 'hs-1',
+            title: 'TypeScript / Node / NestJS: Graceful Shutdown',
+            stack: 'ts_node_nestjs',
+            status: 'partial',
+            evidenceFilePath: 'src/app.ts',
+            turnIndex: 1,
+            gapAndTip: 'Add a bounded drain timer and emit forced-exit metrics.',
+          },
+        ],
+        seniorityBenchmark: {
+          targetSeniority: 'senior',
+          companyStyle: 'faang_en',
+          verdict: 'hire',
+          avgTurnDurationSec: 195,
+          overSoftLimitTurns: [1],
+          depthTrend: '4 -> 4 · Steady',
+          paceComment: 'Turn 1 crossed 3 minutes; lead with your conclusion first.',
+          nextActionSummary: 'Drill bounded timeout math before your next mock.',
+        },
+      },
+    );
+    expect(CJK_REGEX.test(enMd)).toBe(false);
+    expect(enMd).toContain('## 5. Seniority Benchmark & Pacing Review');
+    expect(enMd).toContain('## 6. High-Frequency Hotspot Coverage');
+    expect(enMd).toContain('| TypeScript / Node / NestJS: Graceful Shutdown | Partial |');
+  });
 });

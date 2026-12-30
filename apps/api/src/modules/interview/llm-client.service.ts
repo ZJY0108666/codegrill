@@ -13,6 +13,7 @@ import type {
 import { validateEnv } from '../../config/env';
 import { pickFallbackEvidence } from './evidence-verifier';
 import type { ChatMessage } from './prompt-builder';
+import { enrichDiagnosticReport } from './report-analytics';
 
 export interface LlmJsonResult {
   rawJson: string;
@@ -808,7 +809,7 @@ export class LlmClientService {
     const jdAlignment = Math.min(95, baseScore + 3);
 
     if (isEn) {
-      return {
+      return enrichDiagnosticReport(session, {
         overallScore: baseScore,
         dimensions: {
           codeDepth,
@@ -911,10 +912,10 @@ export class LlmClientService {
             markdown: `- **${session.repo} Performance Optimization**: Profiled \`${secondEv.symbolName}\` in \`${secondEv.filePath}\` and introduced caching and rate-limiting guardrails to stabilize tail latency ([INSERT_REAL_METRIC]).`,
           },
         ],
-      };
+      });
     }
 
-    return {
+    return enrichDiagnosticReport(session, {
       overallScore: baseScore,
       dimensions: {
         codeDepth,
@@ -1017,6 +1018,6 @@ export class LlmClientService {
           markdown: `- **${session.repo} Performance Optimization**: Profiled \`${secondEv.symbolName}\` in \`${secondEv.filePath}\` and added caching and rate-limiting guardrails to cut redundant upstream overhead.`,
         },
       ],
-    };
+    });
   }
 }

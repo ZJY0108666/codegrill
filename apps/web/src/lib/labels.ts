@@ -1,5 +1,7 @@
 import type {
   CompanyStyle,
+  HiringVerdict,
+  HotspotCoverageStatus,
   InterviewMode,
   InterviewStrictness,
   LlmMode,
@@ -47,4 +49,17 @@ export const SEVERITY_LABELS: Record<'high' | 'medium' | 'low', string> = {
   high: '高风险',
   medium: '中风险',
   low: '低风险',
+};
+
+export const HOTSPOT_STATUS_LABELS: Record<HotspotCoverageStatus, string> = {
+  mastered: '已掌握',
+  partial: '部分覆盖',
+  missed: '盲区待补',
+};
+
+export const HIRING_VERDICT_LABELS: Record<HiringVerdict, string> = {
+  strong_hire: '强烈推荐',
+  hire: '推荐录用',
+  borderline: '待定 / 需补强',
+  no_hire: '暂不推荐',
 };

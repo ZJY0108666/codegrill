@@ -72,6 +72,7 @@ import {
   formatReportMarkdown,
 } from './prompt-builder';
 import { SessionStoreService } from './session-store.service';
+import { enrichDiagnosticReport } from './report-analytics';
 import { TwoStageQuestionStreamParser } from './stream-question-parser';
 
 function splitForMockStream(text: string, size = 10): string[] {
@@ -334,6 +335,8 @@ export class InterviewService {
       commitSha: session.commitSha,
       targetRole: session.targetRole,
       strictness: session.strictness,
+      ...(session.companyStyle ? { companyStyle: session.companyStyle } : {}),
+      ...(session.seniority ? { seniority: session.seniority } : {}),
       maxTurns: session.maxTurns,
       llmMode: session.llmMode,
       report: session.report,
@@ -344,6 +347,7 @@ export class InterviewService {
         intent: turn.intent,
         evidence: turn.evidence,
         isFollowUp: turn.isFollowUp,
+        ...(typeof turn.durationSec === 'number' ? { durationSec: turn.durationSec } : {}),
         ...(turn.evaluation ? { evaluation: turn.evaluation } : {}),
       })),
       createdAt: session.createdAt,
@@ -1351,13 +1355,13 @@ export class InterviewService {
     const tokensUsed = core.tokensUsed + stars.tokensUsed;
     if (core.part && stars.part) {
       return {
-        report: {
+        report: enrichDiagnosticReport(session, {
           ...core.part,
           starRewrites: stars.part.starRewrites,
           ...(stars.part.englishStarRewrites
             ? { englishStarRewrites: stars.part.englishStarRewrites }
             : {}),
-        },
+        }),
         tokensUsed,
       };
     }
@@ -1365,11 +1369,11 @@ export class InterviewService {
     const mockReport = this.llmClient.generateMockReport(session);
     const englishStars = stars.part?.englishStarRewrites ?? mockReport.englishStarRewrites;
     return {
-      report: {
+      report: enrichDiagnosticReport(session, {
         ...(core.part ?? mockReport),
         starRewrites: stars.part?.starRewrites ?? mockReport.starRewrites,
         ...(englishStars ? { englishStarRewrites: englishStars } : {}),
-      },
+      }),
       tokensUsed,
     };
   }

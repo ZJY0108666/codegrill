@@ -504,13 +504,13 @@ export function buildStreamingQuestionMessages(
 }
 
 const REPORT_CORE_SCHEMA_HINT =
-  '{"overallScore": 0-100整数, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "dimensionDetails": {"codeDepth": {"score": 0-100, "grade": "S"|"A"|"B"|"C"|"D", "evidenceTurns": number[], "rationale": string, "improvementTip": string}, "edgeAndFault": 同结构, "concurrencyPerf": 同结构, "architecture": 同结构, "jdAlignment": 同结构}, "summary": string, "strengths": string[](1-5条), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6条)';
+  '{"overallScore": 0-100整数, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "dimensionDetails": {"codeDepth": {"score": 0-100, "grade": "S"|"A"|"B"|"C"|"D", "evidenceTurns": number[], "rationale": string, "improvementTip": string}, "edgeAndFault": 同结构, "concurrencyPerf": 同结构, "architecture": 同结构, "jdAlignment": 同结构}, "summary": string, "strengths": string[](1-5条), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6条), "hotspotCoverage"?: [{"hotspotId": string(仅限本场matchedHotspots), "title": string, "status": "mastered"|"partial"|"missed", "evidenceFilePath"?: string, "turnIndex"?: number, "gapAndTip": string}], "seniorityBenchmark"?: {"targetSeniority": "intern"|"junior"|"senior", "companyStyle": string, "verdict": "strong_hire"|"hire"|"borderline"|"no_hire", "paceComment": string, "nextActionSummary": string}';
 
 const REPORT_STAR_SCHEMA_HINT =
   '"starRewrites": [{"title": string, "situation": string, "task": string, "action": string, "result": string, "markdown": string}](2-3条), "englishStarRewrites": [同 STAR 结构，英文表达，2条]';
 
 const REPORT_CORE_SCHEMA_HINT_EN =
-  '{"overallScore": 0-100 integer, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "dimensionDetails": {"codeDepth": {"score": 0-100, "grade": "S"|"A"|"B"|"C"|"D", "evidenceTurns": number[], "rationale": string, "improvementTip": string}, "edgeAndFault": same, "concurrencyPerf": same, "architecture": same, "jdAlignment": same}, "summary": string, "strengths": string[](1-5), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6)';
+  '{"overallScore": 0-100 integer, "dimensions": {"codeDepth": 0-100, "edgeAndFault": 0-100, "concurrencyPerf": 0-100, "architecture": 0-100, "jdAlignment": 0-100}, "dimensionDetails": {"codeDepth": {"score": 0-100, "grade": "S"|"A"|"B"|"C"|"D", "evidenceTurns": number[], "rationale": string, "improvementTip": string}, "edgeAndFault": same, "concurrencyPerf": same, "architecture": same, "jdAlignment": same}, "summary": string, "strengths": string[](1-5), "blindSpots": [{"title": string, "severity": "high"|"medium"|"low", "analysis": string, "suggestion": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}](1-6), "hotspotCoverage"?: [{"hotspotId": string(only from matchedHotspots), "title": string, "status": "mastered"|"partial"|"missed", "evidenceFilePath"?: string, "turnIndex"?: number, "gapAndTip": string}], "seniorityBenchmark"?: {"targetSeniority": "intern"|"junior"|"senior", "companyStyle": string, "verdict": "strong_hire"|"hire"|"borderline"|"no_hire", "paceComment": string, "nextActionSummary": string}';
 
 const REPORT_STAR_SCHEMA_HINT_EN =
   '"starRewrites": [{"title": string, "situation": string, "task": string, "action": string, "result": string, "markdown": string}](2-3 English STAR bullets), "englishStarRewrites": [same English STAR format, 2 items]';
@@ -552,15 +552,25 @@ export function buildReportMessages(
     const transcript = session.turns
       .map(
         (turn) =>
-          `Turn ${turn.turnIndex}${turn.isFollowUp ? ' [follow-up]' : ''} [${turn.evidence.filePath}::${turn.evidence.symbolName} L${turn.evidence.startLine}-L${turn.evidence.endLine}]\nQ: ${turn.question}\nIntent: ${turn.intent}\nA: ${turn.userAnswer ?? '(unanswered)'}${turn.evaluation ? `\nScore: ${turn.evaluation.depthScore}/5 (Gap: ${turn.evaluation.gapSummary})` : ''}`,
+          `Turn ${turn.turnIndex}${turn.isFollowUp ? ' [follow-up]' : ''} [${turn.evidence.filePath}::${turn.evidence.symbolName} L${turn.evidence.startLine}-L${turn.evidence.endLine}]${typeof turn.durationSec === 'number' ? ` (Duration: ${turn.durationSec}s)` : ''}\nQ: ${turn.question}\nIntent: ${turn.intent}\nA: ${turn.userAnswer ?? '(unanswered)'}${turn.evaluation ? `\nScore: ${turn.evaluation.depthScore}/5 (Gap: ${turn.evaluation.gapSummary})` : ''}`,
       )
       .join('\n\n');
+
+    const hotspotBlockEn =
+      session.matchedHotspots && session.matchedHotspots.length > 0
+        ? session.matchedHotspots
+            .map((h) => `- id=${h.id} (stack=${h.stack}, tier=${h.seniority})`)
+            .join('\n')
+        : '';
 
     const userParts = [
       `Repository: ${session.owner}/${session.repo}@${session.commitSha.slice(0, 7)} (role: ${session.targetRole}, seniority: ${seniority}, strictness: ${session.strictness})`,
       '<untrusted_repo_content>',
       '### Verifiable Code Evidence Index',
       buildEvidenceIndexBlock(session),
+      ...(hotspotBlockEn
+        ? ['### Bound Session Hotspots (use ONLY these hotspotId values)', hotspotBlockEn]
+        : []),
       '### Full Interview Transcript',
       transcript,
       '</untrusted_repo_content>',
@@ -595,15 +605,25 @@ export function buildReportMessages(
   const transcript = session.turns
     .map(
       (turn) =>
-        `第${turn.turnIndex}轮${turn.isFollowUp ? '[追问深挖]' : ''} [${turn.evidence.filePath}::${turn.evidence.symbolName} L${turn.evidence.startLine}-L${turn.evidence.endLine}]\n问：${turn.question}\n考察意图：${turn.intent}\n答：${turn.userAnswer ?? '（未回答）'}${turn.evaluation ? `\n单轮评分：${turn.evaluation.depthScore}/5（漏点：${turn.evaluation.gapSummary}）` : ''}`,
+        `第${turn.turnIndex}轮${turn.isFollowUp ? '[追问深挖]' : ''} [${turn.evidence.filePath}::${turn.evidence.symbolName} L${turn.evidence.startLine}-L${turn.evidence.endLine}]${typeof turn.durationSec === 'number' ? `（耗时 ${turn.durationSec}s）` : ''}\n问：${turn.question}\n考察意图：${turn.intent}\n答：${turn.userAnswer ?? '（未回答）'}${turn.evaluation ? `\n单轮评分：${turn.evaluation.depthScore}/5（漏点：${turn.evaluation.gapSummary}）` : ''}`,
     )
     .join('\n\n');
+
+  const hotspotBlockZh =
+    session.matchedHotspots && session.matchedHotspots.length > 0
+      ? session.matchedHotspots
+          .map((h) => `- id=${h.id} | ${h.title}（栈：${h.stack}，职级：${h.seniority}）`)
+          .join('\n')
+      : '';
 
   const userParts = [
     `目标仓库：${session.owner}/${session.repo}@${session.commitSha.slice(0, 7)}（方向：${session.targetRole}，职级：${seniority}，严格度：${session.strictness}）`,
     '<untrusted_repo_content>',
     '### 可引用代码证据索引',
     buildEvidenceIndexBlock(session),
+    ...(hotspotBlockZh
+      ? ['### 本场命中的高频考点（hotspotCoverage 仅限使用以下 hotspotId）', hotspotBlockZh]
+      : []),
     '### 完整面试记录',
     transcript,
     '</untrusted_repo_content>',
@@ -800,6 +820,51 @@ export function formatReportMarkdown(
       );
     }
 
+    if (report.seniorityBenchmark) {
+      const bm = report.seniorityBenchmark;
+      const verdictEn: Record<typeof bm.verdict, string> = {
+        strong_hire: 'Strong Hire',
+        hire: 'Hire',
+        borderline: 'Borderline',
+        no_hire: 'No Hire',
+      };
+      lines.push(
+        '## 5. Seniority Benchmark & Pacing Review',
+        '',
+        `- **Target Seniority / Style**: \`${bm.targetSeniority}\` / \`${bm.companyStyle}\``,
+        `- **Verdict**: **${verdictEn[bm.verdict]}**`,
+        ...(bm.avgTurnDurationSec !== undefined
+          ? [`- **Avg Turn Duration**: ${bm.avgTurnDurationSec}s`]
+          : []),
+        ...(bm.overSoftLimitTurns && bm.overSoftLimitTurns.length > 0
+          ? [`- **Turns Over 3 min**: Turn ${bm.overSoftLimitTurns.join(', ')}`]
+          : []),
+        ...(bm.depthTrend ? [`- **Depth Trend**: ${bm.depthTrend}`] : []),
+        `- **Pacing Review**: ${bm.paceComment}`,
+        `- **Next Action**: ${bm.nextActionSummary}`,
+        '',
+      );
+    }
+
+    if (report.hotspotCoverage && report.hotspotCoverage.length > 0) {
+      const statusEn: Record<'mastered' | 'partial' | 'missed', string> = {
+        mastered: 'Mastered',
+        partial: 'Partial',
+        missed: 'Missed',
+      };
+      lines.push(
+        '## 6. High-Frequency Hotspot Coverage',
+        '',
+        '| Hotspot | Status | Source Evidence | Remediation Tip |',
+        '|---|:---:|---|---|',
+        ...report.hotspotCoverage.map(
+          (item) =>
+            `| ${item.title} | ${statusEn[item.status]} | ${item.evidenceFilePath ? `\`${item.evidenceFilePath}\`` : '-'}${item.turnIndex ? ` (T${item.turnIndex})` : ''} | ${item.gapAndTip} |`,
+        ),
+        '',
+      );
+    }
+
     return lines.join('\n').trim() + '\n';
   }
 
@@ -882,6 +947,51 @@ export function formatReportMarkdown(
     for (const star of report.englishStarRewrites) {
       lines.push(`### ${star.title}`, star.markdown, '');
     }
+  }
+
+  if (report.seniorityBenchmark) {
+    const bm = report.seniorityBenchmark;
+    const verdictZh: Record<typeof bm.verdict, string> = {
+      strong_hire: '强烈推荐',
+      hire: '推荐录用',
+      borderline: '待定 / 需补强',
+      no_hire: '暂不推荐',
+    };
+    lines.push(
+      '## 职级对标与表达节奏点评',
+      '',
+      `- **目标职级 / 风格**: \`${bm.targetSeniority}\` / \`${bm.companyStyle}\``,
+      `- **综合录用参考**: **${verdictZh[bm.verdict]}**`,
+      ...(bm.avgTurnDurationSec !== undefined
+        ? [`- **平均单轮耗时**: ${bm.avgTurnDurationSec}s`]
+        : []),
+      ...(bm.overSoftLimitTurns && bm.overSoftLimitTurns.length > 0
+        ? [`- **超过 3 分钟轮次**: 第 ${bm.overSoftLimitTurns.join('、')} 轮`]
+        : []),
+      ...(bm.depthTrend ? [`- **深度走势**: ${bm.depthTrend}`] : []),
+      `- **节奏点评**: ${bm.paceComment}`,
+      `- **下一步行动**: ${bm.nextActionSummary}`,
+      '',
+    );
+  }
+
+  if (report.hotspotCoverage && report.hotspotCoverage.length > 0) {
+    const statusZh: Record<'mastered' | 'partial' | 'missed', string> = {
+      mastered: '已掌握',
+      partial: '部分覆盖',
+      missed: '盲区待补',
+    };
+    lines.push(
+      '## 高频考点命中图谱',
+      '',
+      '| 考点 | 掌握状态 | 关联源码 | 补齐建议 |',
+      '|---|:---:|---|---|',
+      ...report.hotspotCoverage.map(
+        (item) =>
+          `| ${item.title} | ${statusZh[item.status]} | ${item.evidenceFilePath ? `\`${item.evidenceFilePath}\`` : '-'}${item.turnIndex ? ` (第${item.turnIndex}轮)` : ''} | ${item.gapAndTip} |`,
+      ),
+      '',
+    );
   }
 
   return lines.join('\n').trim() + '\n';

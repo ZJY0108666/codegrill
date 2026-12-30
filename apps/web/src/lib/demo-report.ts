@@ -6,6 +6,8 @@ export const DEMO_REPORT_SESSION: ReportViewData = {
   repo: 'swr',
   commitSha: '8148ef0a3c92b7e1',
   maxTurns: 4,
+  companyStyle: 'bytedance',
+  seniority: 'senior',
   report: {
     overallScore: 81,
     dimensions: {
@@ -137,6 +139,56 @@ export const DEMO_REPORT_SESSION: ReportViewData = {
           '- **Composable Request Middleware**: Designed a `withMiddleware` chain preserving strict TypeScript inference to decouple auth and telemetry from core hooks.',
       },
     ],
+    hotspotCoverage: [
+      {
+        hotspotId: 'react-concurrent-dedupe',
+        title: '并发请求去重与竞态时间戳守卫',
+        stack: 'react_nextjs',
+        status: 'mastered',
+        evidenceFilePath: 'src/index/use-swr.ts',
+        turnIndex: 1,
+        gapAndTip: '准确还原了 FETCH 表合并与时间戳比对；可再补充 React 18 并发渲染下 useSyncExternalStore 撕裂防护。',
+      },
+      {
+        hotspotId: 'react-error-retry-backoff',
+        title: '异常分类重试退避与取消语义',
+        stack: 'react_nextjs',
+        status: 'partial',
+        evidenceFilePath: 'src/index/use-swr.ts',
+        turnIndex: 2,
+        gapAndTip: '识别出 404 不应无限重试，但缺少指数退避抖动公式、最大重试上限及组件卸载时的 AbortController 联动。',
+      },
+      {
+        hotspotId: 'cache-memory-eviction',
+        title: '长会话动态 Key 缓存容量淘汰',
+        stack: 'redis',
+        status: 'mastered',
+        evidenceFilePath: 'src/_internal/utils/cache.ts',
+        turnIndex: 3,
+        gapAndTip: '给出了自定义 LRU provider 方案与监控思路；建议补充单条条目字节估算与淘汰在途请求边界。',
+      },
+      {
+        hotspotId: 'middleware-error-chain',
+        title: '中间件异常透传与执行顺序契约',
+        stack: 'ts_node_nestjs',
+        status: 'missed',
+        evidenceFilePath: 'src/_internal/utils/with-middleware.ts',
+        turnIndex: 4,
+        gapAndTip: '未充分展开多层包装下的错误归因与类型推断取舍，建议准备 1 个真实鉴权续期中间件案例。',
+      },
+    ],
+    seniorityBenchmark: {
+      targetSeniority: 'senior',
+      companyStyle: 'bytedance',
+      verdict: 'hire',
+      avgTurnDurationSec: 159,
+      overSoftLimitTurns: [2],
+      depthTrend: '4 → 3 → 4 · 末轮回升',
+      paceComment:
+        '平均单轮耗时 159s，整体节奏沉稳；第 2 轮（03:16）略超 3 分钟提醒线，建议回答异常策略时先给结论再展开分支细节。',
+      nextActionSummary:
+        '达到「字节 · 底层深挖 · 3–5 年资深」推荐录用水位；重点补齐重试退避公式与中间件异常契约后可冲击 Strong Hire。',
+    },
   },
   reportMarkdown: [
     '# CodeGrill 示例诊断报告 — vercel/swr',
@@ -154,6 +206,22 @@ export const DEMO_REPORT_SESSION: ReportViewData = {
     '| 架构权衡表达 | 84 | A |',
     '| JD 匹配度 | 82 | A |',
     '',
+    '## 职级对标与表达节奏点评',
+    '',
+    '- **目标职级 / 风格**: `senior` / `bytedance`',
+    '- **综合录用参考**: **推荐录用**',
+    '- **平均单轮耗时**: 159s（第 2 轮超过 3 分钟）',
+    '- **深度走势**: 4 → 3 → 4 · 末轮回升',
+    '',
+    '## 高频考点命中图谱',
+    '',
+    '| 考点 | 掌握状态 | 关联源码 |',
+    '|---|:---:|---|',
+    '| 并发请求去重与竞态时间戳守卫 | 已掌握 | `src/index/use-swr.ts` (第1轮) |',
+    '| 异常分类重试退避与取消语义 | 部分覆盖 | `src/index/use-swr.ts` (第2轮) |',
+    '| 长会话动态 Key 缓存容量淘汰 | 已掌握 | `src/_internal/utils/cache.ts` (第3轮) |',
+    '| 中间件异常透传与执行顺序契约 | 盲区待补 | `src/_internal/utils/with-middleware.ts` (第4轮) |',
+    '',
     '## 简历 STAR 改写',
     '',
     '- **前端请求去重与竞态治理**：基于 `useSWRHandler` 设计 `dedupingInterval` 窗口合并与时间戳守卫，解决多组件重复请求与乱序回写问题（重复请求减少 `[填入实际指标]`）。',
@@ -162,6 +230,7 @@ export const DEMO_REPORT_SESSION: ReportViewData = {
   turns: [
     {
       turnIndex: 1,
+      durationSec: 148,
       question:
         '在 `src/index/use-swr.ts` 的 `useSWRHandler` 中，多个组件同时请求同一 key 时如何避免重复发起网络请求，并防止先发后至的旧响应覆盖新状态？',
       intent: '考察并发请求去重与竞态保护机制',
@@ -193,6 +262,7 @@ export const DEMO_REPORT_SESSION: ReportViewData = {
     },
     {
       turnIndex: 2,
+      durationSec: 196,
       question:
         '如果接口连续返回 401/404 或网络闪断，`useSWRHandler` 的重试策略如果不加限制会产生什么后果？你会怎么区分可重试与不可重试错误？',
       intent: '考察异常分类与失败退避意识',
@@ -223,6 +293,7 @@ export const DEMO_REPORT_SESSION: ReportViewData = {
     },
     {
       turnIndex: 3,
+      durationSec: 134,
       question:
         '在长会话后台管理系统中，如果列表页有大量动态筛选参数导致 cache key 无限增长，`createCacheHelper` 如何控制内存占用？',
       intent: '考察缓存容量管理与数据结构取舍',

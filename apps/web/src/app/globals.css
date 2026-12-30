@@ -161,6 +161,11 @@ h2 {
     border-color: #bfdbfe !important;
   }
 
+  .report-print-root [class*="bg-blue-500/"] {
+    background-color: #eff6ff !important;
+    border-color: #bfdbfe !important;
+  }
+
   .radar-svg .radar-ring,
   .radar-svg .radar-axis {
     stroke: #cbd5e1 !important;

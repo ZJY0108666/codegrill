@@ -173,6 +173,35 @@ export const DimensionDetailsMapSchema = z.object({
 });
 export type DimensionDetailsMap = z.infer<typeof DimensionDetailsMapSchema>;
 
+export const HotspotCoverageStatusSchema = z.enum(['mastered', 'partial', 'missed']);
+export type HotspotCoverageStatus = z.infer<typeof HotspotCoverageStatusSchema>;
+
+export const HotspotCoverageItemSchema = z.object({
+  hotspotId: z.string().trim().min(1),
+  title: z.string().trim().min(2),
+  stack: HotspotStackIdSchema.optional(),
+  status: HotspotCoverageStatusSchema,
+  evidenceFilePath: z.string().trim().min(1).optional(),
+  turnIndex: z.number().int().min(1).max(MAX_INTERVIEW_TURNS).optional(),
+  gapAndTip: z.string().trim().min(4),
+});
+export type HotspotCoverageItem = z.infer<typeof HotspotCoverageItemSchema>;
+
+export const HiringVerdictSchema = z.enum(['strong_hire', 'hire', 'borderline', 'no_hire']);
+export type HiringVerdict = z.infer<typeof HiringVerdictSchema>;
+
+export const SeniorityBenchmarkSchema = z.object({
+  targetSeniority: SenioritySchema,
+  companyStyle: CompanyStyleSchema,
+  verdict: HiringVerdictSchema,
+  paceComment: z.string().trim().min(4),
+  avgTurnDurationSec: z.number().int().min(0).max(3_600).optional(),
+  overSoftLimitTurns: z.array(z.number().int().min(1).max(MAX_INTERVIEW_TURNS)).max(8).optional(),
+  depthTrend: z.string().trim().min(2).optional(),
+  nextActionSummary: z.string().trim().min(4),
+});
+export type SeniorityBenchmark = z.infer<typeof SeniorityBenchmarkSchema>;
+
 export const DiagnosticReportSchema = z.object({
   overallScore: z.number().int().min(0).max(100),
   dimensions: DimensionScoreSchema.optional(),
@@ -182,6 +211,8 @@ export const DiagnosticReportSchema = z.object({
   blindSpots: z.array(BlindSpotItemSchema).min(1).max(6),
   starRewrites: z.array(StarRewriteSchema).min(2).max(3),
   englishStarRewrites: z.array(StarRewriteSchema).max(3).optional(),
+  hotspotCoverage: z.array(HotspotCoverageItemSchema).max(10).optional(),
+  seniorityBenchmark: SeniorityBenchmarkSchema.optional(),
 });
 export type DiagnosticReport = z.infer<typeof DiagnosticReportSchema>;
 

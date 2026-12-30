@@ -2,9 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type {
+  CompanyStyle,
   DiagnosticReport,
+  HiringVerdict,
+  HotspotCoverageStatus,
   InterviewSessionState,
   RetryTurnPracticeResponse,
+  Seniority,
   SharedTurnSummary,
   TurnPracticeAttempt,
 } from '@codegrill/shared';
@@ -12,6 +16,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   Crosshair,
   Download,
@@ -30,9 +35,17 @@ import {
   Share2,
   ShieldAlert,
   Sparkles,
+  Target,
   TrendingUp,
 } from 'lucide-react';
-import { SEVERITY_LABELS } from '../lib/labels';
+import {
+  COMPANY_STYLE_LABELS,
+  HIRING_VERDICT_LABELS,
+  HOTSPOT_STATUS_LABELS,
+  SENIORITY_LABELS,
+  SEVERITY_LABELS,
+} from '../lib/labels';
+import { formatTurnDuration } from '../lib/turn-timer';
 import {
   applyStarMetrics,
   joinAllStarsPlainText,
@@ -46,11 +59,14 @@ export interface ReportViewData {
   repo: string;
   commitSha: string;
   maxTurns: number;
+  companyStyle?: CompanyStyle;
+  seniority?: Seniority;
   isPrivateRepo?: boolean;
   report?: DiagnosticReport;
   reportMarkdown?: string;
   turns: Array<
     SharedTurnSummary & {
+      durationSec?: number;
       userAnswer?: string;
       practiceAttempts?: TurnPracticeAttempt[];
     }
@@ -81,6 +97,32 @@ const GRADE_STYLES: Record<'S' | 'A' | 'B' | 'C' | 'D', string> = {
   B: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
   C: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
   D: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+};
+
+const VERDICT_STYLES: Record<HiringVerdict, string> = {
+  strong_hire: 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200',
+  hire: 'border-sky-400/45 bg-sky-500/15 text-sky-200',
+  borderline: 'border-amber-500/45 bg-amber-500/15 text-amber-200',
+  no_hire: 'border-rose-500/45 bg-rose-500/15 text-rose-200',
+};
+
+const VERDICT_LABELS_EN: Record<HiringVerdict, string> = {
+  strong_hire: 'Strong Hire',
+  hire: 'Hire',
+  borderline: 'Borderline',
+  no_hire: 'No Hire',
+};
+
+const HOTSPOT_STATUS_STYLES: Record<HotspotCoverageStatus, string> = {
+  mastered: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+  partial: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+  missed: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+};
+
+const HOTSPOT_STATUS_LABELS_EN: Record<HotspotCoverageStatus, string> = {
+  mastered: 'Mastered',
+  partial: 'Partial',
+  missed: 'Missed',
 };
 
 const RADAR_RINGS = [0.33, 0.66, 1];
@@ -336,6 +378,13 @@ export function DiagnosticReportView({
   };
 
   if (!report) return null;
+
+  const isEn = session.companyStyle === 'faang_en';
+  const benchmark = report.seniorityBenchmark;
+  const hotspotCoverage = report.hotspotCoverage ?? [];
+  const masteredCount = hotspotCoverage.filter((item) => item.status === 'mastered').length;
+  const partialCount = hotspotCoverage.filter((item) => item.status === 'partial').length;
+  const missedCount = hotspotCoverage.filter((item) => item.status === 'missed').length;
 
   const hasEnglishStars = Boolean(
     report.englishStarRewrites && report.englishStarRewrites.length > 0,
@@ -718,6 +767,135 @@ export function DiagnosticReportView({
         </section>
       )}
 
+      {benchmark && (
+        <section className="surface-card report-card scroll-mt-24 rounded-xl p-6 sm:p-7">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-medium text-zinc-100">
+              <TrendingUp className="h-4 w-4 text-zinc-400" />
+              {isEn ? 'Seniority Benchmark & Pacing Review' : '职级对标与表达节奏点评'}
+            </h3>
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+              <span className="rounded-md border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 font-sans text-blue-200">
+                {isEn ? benchmark.companyStyle : COMPANY_STYLE_LABELS[benchmark.companyStyle]}
+              </span>
+              <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-sans text-zinc-300">
+                {isEn ? benchmark.targetSeniority : SENIORITY_LABELS[benchmark.targetSeniority]}
+              </span>
+              <span
+                className={`rounded-md border px-2 py-0.5 font-sans font-medium ${VERDICT_STYLES[benchmark.verdict]}`}
+              >
+                {isEn ? VERDICT_LABELS_EN[benchmark.verdict] : HIRING_VERDICT_LABELS[benchmark.verdict]}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+              <p className="font-mono text-[10px] text-zinc-500">
+                {isEn ? 'Avg Turn Duration' : '平均单轮耗时'}
+              </p>
+              <p className="tabular-nums-text mt-1 flex items-center gap-1.5 font-mono text-sm font-semibold text-zinc-100">
+                <Clock className="h-3.5 w-3.5 text-zinc-400" />
+                {benchmark.avgTurnDurationSec !== undefined
+                  ? formatTurnDuration(benchmark.avgTurnDurationSec)
+                  : isEn
+                    ? 'Not recorded'
+                    : '未采集'}
+              </p>
+            </div>
+            <div className="rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+              <p className="font-mono text-[10px] text-zinc-500">
+                {isEn ? 'Turns Over 3 min' : '超 3 分钟轮次'}
+              </p>
+              <p className="tabular-nums-text mt-1 font-mono text-sm font-semibold text-zinc-100">
+                {benchmark.avgTurnDurationSec === undefined
+                  ? '--'
+                  : benchmark.overSoftLimitTurns && benchmark.overSoftLimitTurns.length > 0
+                    ? isEn
+                      ? `T${benchmark.overSoftLimitTurns.join(', T')}`
+                      : `第 ${benchmark.overSoftLimitTurns.join('、')} 轮`
+                    : isEn
+                      ? 'None'
+                      : '全部达标'}
+              </p>
+            </div>
+            <div className="rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+              <p className="font-mono text-[10px] text-zinc-500">
+                {isEn ? 'Depth Trend' : '追问深度走势'}
+              </p>
+              <p className="tabular-nums-text mt-1 font-mono text-sm font-semibold text-zinc-100">
+                {benchmark.depthTrend ?? '--'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-1.5 text-xs leading-relaxed">
+            <p className="text-zinc-300">
+              <span className="font-mono text-zinc-500">
+                {isEn ? 'Pacing: ' : '节奏点评：'}
+              </span>
+              {benchmark.paceComment}
+            </p>
+            <p className="text-emerald-300/95">
+              <span className="font-mono text-emerald-400">
+                {isEn ? 'Next action: ' : '下一步行动：'}
+              </span>
+              {benchmark.nextActionSummary}
+            </p>
+          </div>
+        </section>
+      )}
+
+      {hotspotCoverage.length > 0 && (
+        <section className="scroll-mt-24 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-medium text-zinc-100">
+              <Target className="h-4 w-4 text-zinc-400" />
+              {isEn ? 'High-Frequency Hotspot Coverage' : '大厂高频考点命中图谱'}
+            </h3>
+            <div className="tabular-nums-text flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+              <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+                {isEn ? `Mastered ${masteredCount}` : `已掌握 ${masteredCount}`}
+              </span>
+              <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-300">
+                {isEn ? `Partial ${partialCount}` : `部分覆盖 ${partialCount}`}
+              </span>
+              <span className="rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-rose-300">
+                {isEn ? `Missed ${missedCount}` : `待补 ${missedCount}`}
+              </span>
+            </div>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2 print:grid-cols-1">
+            {hotspotCoverage.map((item) => (
+              <div
+                key={item.hotspotId}
+                className="surface-card report-card min-w-0 rounded-xl p-4"
+              >
+                <div className="mb-2 flex items-start justify-between gap-2">
+                  <h4 className="min-w-0 break-words text-sm font-medium text-zinc-100">
+                    {item.title}
+                  </h4>
+                  <span
+                    className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[10px] ${HOTSPOT_STATUS_STYLES[item.status]}`}
+                  >
+                    {isEn ? HOTSPOT_STATUS_LABELS_EN[item.status] : HOTSPOT_STATUS_LABELS[item.status]}
+                  </span>
+                </div>
+                {(item.evidenceFilePath || item.turnIndex) && (
+                  <p className="mb-2 break-all rounded-md border border-white/[0.08] bg-[var(--bg-elevated)] px-2 py-1 font-mono text-[11px] text-blue-400">
+                    {item.evidenceFilePath ?? (isEn ? 'Codebase hotspot' : '对应核心源码')}
+                    {item.turnIndex ? (isEn ? ` · Turn ${item.turnIndex}` : ` · 第 ${item.turnIndex} 轮`) : ''}
+                  </p>
+                )}
+                <p className="break-words text-xs leading-relaxed text-zinc-300">
+                  {item.gapAndTip}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="surface-card report-card rounded-xl p-6 sm:p-7">
         <h3 className="mb-3 text-base font-medium text-zinc-100">亮点与优势</h3>
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-zinc-300">
@@ -1068,6 +1246,12 @@ export function DiagnosticReportView({
                       <span className="min-w-0 break-all text-zinc-400">
                         {turn.evidence.filePath}:L{turn.evidence.startLine}-L{turn.evidence.endLine}
                       </span>
+                      {typeof turn.durationSec === 'number' && (
+                        <span className="tabular-nums-text inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                          <Clock className="h-2.5 w-2.5" />
+                          {formatTurnDuration(turn.durationSec)}
+                        </span>
+                      )}
                     </div>
                     {turn.evaluation && (
                       <span className="inline-flex items-center gap-2 font-mono text-xs text-zinc-200">

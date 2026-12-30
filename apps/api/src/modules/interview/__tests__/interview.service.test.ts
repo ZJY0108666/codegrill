@@ -1344,4 +1344,39 @@ describe('InterviewService', () => {
       }),
     ).rejects.toMatchObject({ httpStatus: 400 });
   });
+
+  it('enriches completed reports with grounded hotspotCoverage, seniorityBenchmark, and shared pacing data', async () => {
+    const analyzer = createAnalyzerMock();
+    const store = new SessionStoreService();
+    const service = new InterviewService(analyzer, new LlmClientService(), store);
+
+    let session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责后端缓存架构设计与高并发稳定性治理，熟悉 TypeScript 与 Redis。',
+      targetRole: 'backend',
+      companyStyle: 'bytedance',
+      seniority: 'senior',
+      maxTurns: 4,
+    });
+
+    const durations = [140, 195, 160, 125];
+    for (let i = 0; i < 4; i += 1) {
+      session = await service.submitAnswer(session.id, {
+        answer: `第 ${i + 1} 轮回答：通过缓存去重、超时重试、熔断降级与幂等键保护稳定性。`,
+        durationSec: durations[i],
+      });
+    }
+
+    expect(session.status).toBe('COMPLETED');
+    expect(session.report?.hotspotCoverage?.length).toBeGreaterThan(0);
+    expect(session.report?.seniorityBenchmark?.avgTurnDurationSec).toBe(155);
+    expect(session.report?.seniorityBenchmark?.overSoftLimitTurns).toEqual([2]);
+    expect(session.reportMarkdown).toContain('## 高频考点命中图谱');
+    expect(session.reportMarkdown).toContain('## 职级对标与表达节奏点评');
+
+    const shared = await service.getSharedReport(session.id);
+    expect(shared.companyStyle).toBe('bytedance');
+    expect(shared.seniority).toBe('senior');
+    expect(shared.turns[1]?.durationSec).toBe(195);
+  });
 });

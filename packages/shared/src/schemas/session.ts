@@ -183,6 +183,7 @@ export const SharedTurnSummarySchema = z.object({
   intent: z.string().trim().min(1),
   evidence: CodeEvidenceSchema,
   isFollowUp: z.boolean().optional(),
+  durationSec: z.number().int().min(0).max(MAX_TURN_DURATION_SEC).optional(),
   evaluation: TurnEvaluationSchema.optional(),
 });
 export type SharedTurnSummary = z.infer<typeof SharedTurnSummarySchema>;
@@ -194,6 +195,8 @@ export const SharedReportPayloadSchema = z.object({
   commitSha: z.string().trim().min(7),
   targetRole: TargetRoleSchema,
   strictness: InterviewStrictnessSchema,
+  companyStyle: CompanyStyleSchema.optional(),
+  seniority: SenioritySchema.optional(),
   maxTurns: z.number().int().min(1),
   llmMode: LlmModeSchema,
   report: DiagnosticReportSchema,

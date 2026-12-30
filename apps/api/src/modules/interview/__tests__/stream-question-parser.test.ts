@@ -116,4 +116,32 @@ describe('TwoStageQuestionStreamParser', () => {
     expect(result.protocol).toBe('unparsed');
     expect(result.question).toBe('这是一段没有分隔符也没有元数据的普通问题。');
   });
+
+  it('streams a 1-sentence natural reaction plus blank line and question intact before delimiter', () => {
+    const emitted: string[] = [];
+    const parser = new TwoStageQuestionStreamParser((delta) => emitted.push(delta));
+    const full = [
+      '明白，你刚刚把主流程讲得很清楚，但在并发回源这块还有点虚。',
+      '',
+      '回到 `src/cache.ts` 的 `getCache`，如果 50 个请求同时 miss，哪一行会先出现重复计算？',
+      QUESTION_META_DELIMITER,
+      '{"intent":"并发去重","evidence":{"filePath":"src/cache.ts","symbolName":"getCache","startLine":10,"endLine":45}}',
+    ].join('\n');
+
+    for (let i = 0; i < full.length; i += 7) {
+      parser.push(full.slice(i, i + 7));
+    }
+
+    const joined = emitted.join('');
+    expect(joined).toBe(
+      '明白，你刚刚把主流程讲得很清楚，但在并发回源这块还有点虚。\n\n回到 `src/cache.ts` 的 `getCache`，如果 50 个请求同时 miss，哪一行会先出现重复计算？',
+    );
+    expect(joined).not.toContain(QUESTION_META_DELIMITER);
+
+    const result = parser.finish();
+    expect(result.protocol).toBe('two_stage');
+    expect(result.question).toBe(joined);
+    expect(result.intent).toBe('并发去重');
+    expect(result.evidence).toMatchObject({ filePath: 'src/cache.ts', symbolName: 'getCache' });
+  });
 });

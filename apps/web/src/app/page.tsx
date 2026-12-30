@@ -417,6 +417,7 @@ export default function HomePage() {
       maxTurns: override?.maxTurns ?? maxTurns,
       focusNote: override?.focusNote ?? focusNote,
       jdText: override?.jdText ?? jdText,
+      enableIntroRound: true,
     });
     if (!parsed.success) {
       setStatus('error');
@@ -597,6 +598,7 @@ export default function HomePage() {
             maxTurns,
             focusNote,
             jdText,
+            enableIntroRound: true,
           });
           if (parsed.success) {
             void startInterview();

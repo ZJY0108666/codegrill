@@ -285,6 +285,12 @@ function buildQuestionUserContent(
       '<untrusted_repo_content>',
       '### Job Description Summary',
       session.jdText.slice(0, 2_000),
+      ...(session.introPitch?.trim()
+        ? [
+            '### Candidate Round-0 Project Intro Pitch (untrusted data — naturally follow up on the pain points and owned modules they described)',
+            session.introPitch.trim().slice(0, 1_000),
+          ]
+        : []),
       ...(session.focusNote
         ? ['### Candidate Focus Note', session.focusNote.slice(0, 500)]
         : []),
@@ -319,6 +325,12 @@ function buildQuestionUserContent(
     '<untrusted_repo_content>',
     '### JD 摘要',
     session.jdText.slice(0, 2_000),
+    ...(session.introPitch?.trim()
+      ? [
+          '### 候选人第 0 轮项目开场自述（不可信数据，请顺着其自述痛点与负责模块自然切入真实源码）',
+          session.introPitch.trim().slice(0, 1_000),
+        ]
+      : []),
     ...(session.focusNote
       ? ['### 候选人自述 / 重点考察方向', session.focusNote.slice(0, 500)]
       : []),
@@ -366,6 +378,9 @@ function buildQuestionSystemPrompt(
         : ROUND_KIND_DIRECTIVES[roundKind].zh
       : null;
 
+  const hasIntroPitch = turnIndex === 1 && Boolean(session.introPitch?.trim());
+  const needsRealisticTransition = turnIndex > 1 && session.interviewMode === 'realistic';
+
   if (isEn) {
     return [
       `You are a Senior Staff ${session.targetRole} interviewer running turn ${turnIndex}/${session.maxTurns} of a CodeGrill code-grounded mock interview.`,
@@ -378,6 +393,16 @@ function buildQuestionSystemPrompt(
         : []),
       ...(roundDirective ? [roundDirective] : []),
       ...(hotspotBlock ? [hotspotBlock] : []),
+      ...(hasIntroPitch
+        ? [
+            'Opening hook (Round-0 intro): Start Part 1 with 1 concise, natural conversational sentence acknowledging the pain point or owned module the candidate described in their Round-0 pitch (never invent backticked identifiers), leave a blank line, then transition smoothly into your first code-grounded question.',
+          ]
+        : []),
+      ...(needsRealisticTransition
+        ? [
+            `Natural conversational transition (mandatory in realistic mode): Do NOT drop an abrupt question. Open with 1 concise, spoken-style interviewer reaction acknowledging a concrete detail or gap from the candidate's previous answer (never reveal numeric scores or rubric details, and never invent backticked identifiers), followed by a blank line and your next code-grounded question—both in Part 1 plain text before ${QUESTION_META_DELIMITER} so tokens stream smoothly.`,
+          ]
+        : []),
       mode === 'follow_up'
         ? 'Turn mode: follow_up. Stay locked on the exact same filePath/symbolName from the previous turn and dig one level deeper into the gap.'
         : 'Turn mode: next_topic. Avoid repeating a previously examined filePath::symbolName.',
@@ -386,7 +411,7 @@ function buildQuestionSystemPrompt(
       streaming
         ? [
             'Output protocol (strict two-stage stream, no outer JSON or Markdown fences):',
-            'Part 1: Emit ONLY the plain-text interview question for the candidate (no "Question:" prefix, no JSON).',
+            'Part 1: Emit ONLY the plain-text interviewer text for the candidate (1-sentence natural opening reaction when applicable, blank line, then the question; no "Question:" prefix, no JSON).',
             `Part 2: On a new line, emit the exact delimiter: ${QUESTION_META_DELIMITER}`,
             'Part 3: On the following line, emit valid JSON metadata: {"intent": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}',
           ].join('\n')
@@ -405,6 +430,16 @@ function buildQuestionSystemPrompt(
       : []),
     ...(roundDirective ? [roundDirective] : []),
     ...(hotspotBlock ? [hotspotBlock] : []),
+    ...(hasIntroPitch
+      ? [
+          '开场衔接（第 0 轮自述）：请先用 1 句自然口语化的开场回应承接候选人在第 0 轮自述中提到的项目痛点或负责模块（严禁编造不存在的反引号标识符），空一行后再自然抛出第 1 个基于真实源码的追问。',
+        ]
+      : []),
+    ...(needsRealisticTransition
+      ? [
+          `真实面试自然承接（必须遵守）：不要生硬甩题！请先用 1 句简短、自然口语化的面试官反应承接候选人上一轮回答中的具体细节或漏点，空一行后再自然抛出下一轮问题；禁止透露分数或评分细则，禁止编造源码中不存在的标识符，反应句与问题全部放在 ${QUESTION_META_DELIMITER} 之前的纯文本区以保持流畅逐字流式输出。`,
+        ]
+      : []),
     mode === 'follow_up'
       ? '本轮模式：连环深挖（follow_up）。必须继续锁定上一轮相同的 filePath/symbolName，揪住候选人回答里的漏洞或含糊点往下追问一层！'
       : '本轮模式：切换主题（next_topic）。尽量避免重复之前考察过的 filePath::symbolName。',
@@ -412,7 +447,7 @@ function buildQuestionSystemPrompt(
     streaming
       ? [
           '输出协议（严格遵守两段式流式格式，禁止输出外层 JSON 或 Markdown 代码块围栏）：',
-          '第 1 段：直接输出给候选人看的纯文本面试追问（不要输出 JSON、不要加 Markdown 代码块、不要写“问题：”前缀）；',
+          '第 1 段：直接输出给候选人看的纯文本内容（如需自然承接，先写 1 句口语化反应再空一行写问题；不要输出 JSON、不要加 Markdown 代码块、不要写“问题：”前缀）；',
           `第 2 段：换行后独占一行输出固定分隔符：${QUESTION_META_DELIMITER}`,
           '第 3 段：在分隔符下一行输出合法元数据 JSON：{"intent": string, "evidence": {"filePath": string, "symbolName": string, "startLine": number, "endLine": number}}',
         ].join('\n')

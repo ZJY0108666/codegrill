@@ -237,6 +237,75 @@ export class InterviewController {
     }
   }
 
+  @Post(':id/intro')
+  @HttpCode(200)
+  async submitIntro(
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<InterviewSessionState> {
+    try {
+      return await this.interviewService.submitIntroPitch(id, body);
+    } catch (error) {
+      throw toHttpException(error);
+    }
+  }
+
+  @Post(':id/intro-stream')
+  @HttpCode(200)
+  async submitIntroStream(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ): Promise<void> {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const abortController = new AbortController();
+    const stopKeepAlive = startSseKeepAlive(res);
+    res.on('close', () => {
+      stopKeepAlive();
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    });
+
+    try {
+      const updated = await this.interviewService.submitIntroPitchWithProgress(
+        id,
+        body,
+        (evt) => {
+          writeSseEvent(res, evt);
+        },
+        abortController.signal,
+      );
+
+      if (abortController.signal.aborted) return;
+      writeSseEvent(res, { type: 'turn_ready', session: updated });
+    } catch (error) {
+      if (abortController.signal.aborted) return;
+      if (error instanceof RepoAnalyzerError) {
+        writeSseEvent(res, {
+          type: 'error',
+          code: error.code,
+          message: error.message,
+        });
+      } else {
+        writeSseEvent(res, {
+          type: 'error',
+          code: ErrorCode.INTERNAL_ERROR,
+          message: '生成第 1 轮追问失败，请稍后重试。',
+        });
+      }
+    } finally {
+      stopKeepAlive();
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
+    }
+  }
+
   @Post(':id/answer')
   @HttpCode(200)
   async answer(

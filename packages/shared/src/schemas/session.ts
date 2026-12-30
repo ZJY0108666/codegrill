@@ -29,6 +29,25 @@ export const SubmitAnswerRequestSchema = z.object({
 });
 export type SubmitAnswerRequest = z.infer<typeof SubmitAnswerRequestSchema>;
 
+export const IntroRoundStatusSchema = z.enum(['pending', 'submitted', 'skipped']);
+export type IntroRoundStatus = z.infer<typeof IntroRoundStatusSchema>;
+
+export const SubmitIntroPitchRequestSchema = z
+  .object({
+    introPitch: z
+      .string()
+      .trim()
+      .max(1_000, '开场自述不能超过 1,000 个字符。')
+      .optional()
+      .default(''),
+    skip: z.boolean().optional().default(false),
+  })
+  .refine((data) => data.skip || data.introPitch.length >= 10, {
+    message: '请简要介绍项目痛点与你负责的模块（至少 10 个字），或点击「跳过，直接开问」。',
+    path: ['introPitch'],
+  });
+export type SubmitIntroPitchRequest = z.infer<typeof SubmitIntroPitchRequestSchema>;
+
 export const TurnPracticeAttemptSchema = z.object({
   answer: z.string().trim().min(5).max(4_000),
   evaluation: TurnEvaluationSchema,
@@ -57,6 +76,7 @@ export const InterviewTurnRecordSchema = z.object({
   codeSnippet: z.string(),
   codeSlice: CodeSliceSchema.optional(),
   isFollowUp: z.boolean().optional().default(false),
+  interviewerReaction: z.string().trim().min(1).optional(),
   userAnswer: z.string().optional(),
   turnFeedback: z.string().optional(),
   evaluation: TurnEvaluationSchema.optional(),
@@ -111,6 +131,8 @@ export const InterviewSessionStateSchema = z.object({
   companyStyle: CompanyStyleSchema.optional(),
   seniority: SenioritySchema.optional(),
   interviewMode: InterviewModeSchema.optional(),
+  introPitch: z.string().optional(),
+  introStatus: IntroRoundStatusSchema.optional(),
   focusNote: z.string(),
   jdText: z.string(),
   status: SessionStatusSchema,

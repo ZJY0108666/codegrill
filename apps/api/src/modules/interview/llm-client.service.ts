@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type {
+  CodeEvidence,
   CompanyStyle,
   DiagnosticReport,
   InterviewQuestion,
@@ -132,6 +133,69 @@ const COMPANY_STYLE_PREFIX_ZH: Record<Exclude<CompanyStyle, 'faang_en'>, string>
   ali_meituan: '[阿里/美团·高并发] ',
   tencent: '[腾讯·基础与设计] ',
 };
+
+function findIntroMatchedEvidence(session: InterviewSessionState): CodeEvidence | null {
+  const pitchLower = session.introPitch?.trim().toLowerCase();
+  if (!pitchLower) return null;
+
+  for (const file of session.repoAnalysis.indexedFiles) {
+    const pathLower = file.path.toLowerCase();
+    const baseName = pathLower.split('/').pop() ?? pathLower;
+    const stem = baseName.replace(/\.[^.]+$/, '');
+    const matchedSymbol = file.symbols.find(
+      (sym) => sym.name.length >= 3 && pitchLower.includes(sym.name.toLowerCase()),
+    );
+    const fileMatched =
+      pitchLower.includes(pathLower) ||
+      (baseName.length >= 4 && pitchLower.includes(baseName)) ||
+      (stem.length >= 3 && pitchLower.includes(stem));
+
+    if (matchedSymbol) {
+      return {
+        filePath: file.path,
+        symbolName: matchedSymbol.name,
+        startLine: matchedSymbol.startLine,
+        endLine: matchedSymbol.endLine,
+      };
+    }
+    if (fileMatched) {
+      const firstSym = file.symbols[0];
+      return {
+        filePath: file.path,
+        symbolName: firstSym?.name ?? '<module>',
+        startLine: firstSym?.startLine ?? 1,
+        endLine: firstSym?.endLine ?? Math.max(1, Math.min(24, file.lineCount)),
+      };
+    }
+  }
+  return null;
+}
+
+function withConversationalOpening(
+  question: string,
+  session: InterviewSessionState,
+  turnIndex: number,
+  mode: 'follow_up' | 'next_topic',
+): string {
+  const isEn = session.companyStyle === 'faang_en';
+  if (turnIndex === 1 && session.introPitch?.trim()) {
+    const opener = isEn
+      ? "Thanks for the clear overview—let's jump straight into the module you highlighted."
+      : '刚才你的项目介绍很清晰，顺着你重点提到的模块，我们直接进源码看实现细节。';
+    return `${opener}\n\n${question}`;
+  }
+  if (turnIndex > 1 && session.interviewMode === 'realistic') {
+    const transition = isEn
+      ? mode === 'follow_up'
+        ? 'You covered the happy path, though the failure behavior under concurrent load still feels a bit underspecified.'
+        : "Got it, that makes sense for that path—let's shift over to another critical piece of the codebase."
+      : mode === 'follow_up'
+        ? '你刚才把主流程讲清楚了，但落到异常和并发边界上还有点虚，我们接着这一块再往下抠一层。'
+        : '明白，这块的实现思路和取舍我了解了，接下来我们切到另一个关键模块看看。';
+    return `${transition}\n\n${question}`;
+  }
+  return question;
+}
 
 const MOCK_QUESTION_ANGLES: Array<{
   intent: string;
@@ -522,12 +586,14 @@ export class LlmClientService {
     const companyStyle: CompanyStyle = session.companyStyle ?? 'general';
     const seniority: Seniority = session.seniority ?? 'junior';
     const isEn = companyStyle === 'faang_en';
+    const effectiveMode: 'follow_up' | 'next_topic' = options?.mode ?? 'next_topic';
     const activeBlueprint = session.blueprint?.find((item) => item.turnIndex === turnIndex);
     const roundKind = activeBlueprint?.roundKind;
     const boundHotspot =
       activeBlueprint?.hotspotId && session.matchedHotspots?.length
         ? session.matchedHotspots.find((h) => h.id === activeBlueprint.hotspotId)
         : undefined;
+    const introEvidence = turnIndex === 1 ? findIntroMatchedEvidence(session) : null;
 
     if (isEn) {
       const tonePrefix =
@@ -537,12 +603,17 @@ export class LlmClientService {
             ? 'Let us examine this together: '
             : '';
 
-      if (options?.mode === 'follow_up' && options.previousTurn) {
+      if (effectiveMode === 'follow_up' && options?.previousTurn) {
         const prev = options.previousTurn;
         const lineRange = `L${prev.evidence.startLine}-L${prev.evidence.endLine}`;
         return {
           turnIndex,
-          question: `${tonePrefix}On \`${prev.evidence.filePath}\` (\`${prev.evidence.symbolName}\`, ${lineRange}), clarify the exact failure mode under timeout or concurrent access: which line corrupts state first, and what trade-off governs your fix?`,
+          question: withConversationalOpening(
+            `${tonePrefix}On \`${prev.evidence.filePath}\` (\`${prev.evidence.symbolName}\`, ${lineRange}), clarify the exact failure mode under timeout or concurrent access: which line corrupts state first, and what trade-off governs your fix?`,
+            session,
+            turnIndex,
+            effectiveMode,
+          ),
           intent: 'Follow-up deep dive on failure modes and trade-offs',
           evidence: prev.evidence,
         };
@@ -555,20 +626,26 @@ export class LlmClientService {
         (s) => s.name === activeBlueprint?.targetSymbolName,
       );
       const pickedEvidence =
-        blueprintTarget && blueprintSym
+        introEvidence ??
+        (blueprintTarget && blueprintSym
           ? {
               filePath: blueprintTarget.path,
               symbolName: blueprintSym.name,
               startLine: blueprintSym.startLine,
               endLine: blueprintSym.endLine,
             }
-          : pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys).evidence;
+          : pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys).evidence);
       const lineRange = `L${pickedEvidence.startLine}-L${pickedEvidence.endLine}`;
 
       if (roundKind === 'stress_test') {
         return {
           turnIndex,
-          question: `${tonePrefix}[10x Load Stress Test] If traffic to \`${pickedEvidence.symbolName}\` in \`${pickedEvidence.filePath}\` (${lineRange}) jumps 10x while an upstream dependency stalls, which constraint breaks first? Clarify your SLO assumptions and compare load-shedding vs. retry trade-offs.`,
+          question: withConversationalOpening(
+            `${tonePrefix}[10x Load Stress Test] If traffic to \`${pickedEvidence.symbolName}\` in \`${pickedEvidence.filePath}\` (${lineRange}) jumps 10x while an upstream dependency stalls, which constraint breaks first? Clarify your SLO assumptions and compare load-shedding vs. retry trade-offs.`,
+            session,
+            turnIndex,
+            effectiveMode,
+          ),
           intent: 'Endgame 10x traffic and failure-cascade stress test',
           evidence: pickedEvidence,
         };
@@ -577,7 +654,12 @@ export class LlmClientService {
       if (roundKind === 'retrospective') {
         return {
           turnIndex,
-          question: `${tonePrefix}[Retrospective] Looking back at \`${pickedEvidence.symbolName}\` in \`${pickedEvidence.filePath}\` (${lineRange}), what is the biggest hidden pitfall or technical debt here? How would you refactor it incrementally while guaranteeing deterministic testability and safe rollback?`,
+          question: withConversationalOpening(
+            `${tonePrefix}[Retrospective] Looking back at \`${pickedEvidence.symbolName}\` in \`${pickedEvidence.filePath}\` (${lineRange}), what is the biggest hidden pitfall or technical debt here? How would you refactor it incrementally while guaranteeing deterministic testability and safe rollback?`,
+            session,
+            turnIndex,
+            effectiveMode,
+          ),
           intent: 'Endgame pitfall retrospective and refactoring trade-offs',
           evidence: pickedEvidence,
         };
@@ -588,7 +670,12 @@ export class LlmClientService {
         MOCK_QUESTION_ANGLES_EN[0]!;
       return {
         turnIndex,
-        question: `${tonePrefix}${angleEn.template(pickedEvidence.filePath, pickedEvidence.symbolName, lineRange)} (${seniority} bar)`,
+        question: withConversationalOpening(
+          `${tonePrefix}${angleEn.template(pickedEvidence.filePath, pickedEvidence.symbolName, lineRange)} (${seniority} bar)`,
+          session,
+          turnIndex,
+          effectiveMode,
+        ),
         intent: angleEn.intent,
         evidence: pickedEvidence,
       };
@@ -602,12 +689,16 @@ export class LlmClientService {
           : '';
     const stylePrefix = COMPANY_STYLE_PREFIX_ZH[companyStyle];
 
-    if (options?.mode === 'follow_up' && options.previousTurn) {
+    if (effectiveMode === 'follow_up' && options?.previousTurn) {
       const prev = options.previousTurn;
       const lineRange = `L${prev.evidence.startLine}-L${prev.evidence.endLine}`;
+      const followBody =
+        session.interviewMode === 'realistic'
+          ? `${stylePrefix}${strictnessPrefix}如果线上突然对 \`${prev.evidence.filePath}\` 的 \`${prev.evidence.symbolName}\`（${lineRange}）打来超时或并发冲突，具体哪一行状态会先出错，你打算怎么修？`
+          : `${stylePrefix}${strictnessPrefix}刚才你对 \`${prev.evidence.filePath}\` 的 \`${prev.evidence.symbolName}\`（${lineRange}）解释还不够落地（${prev.evaluation?.gapSummary ?? '缺少边界说明'}）。如果线上突然出现超时或并发冲突，具体哪一行状态会先出错，你打算怎么修？`;
       return {
         turnIndex,
-        question: `${stylePrefix}${strictnessPrefix}刚才你对 \`${prev.evidence.filePath}\` 的 \`${prev.evidence.symbolName}\`（${lineRange}）解释还不够落地（${prev.evaluation?.gapSummary ?? '缺少边界说明'}）。如果线上突然出现超时或并发冲突，具体哪一行状态会先出错，你打算怎么修？`,
+        question: withConversationalOpening(followBody, session, turnIndex, effectiveMode),
         intent: '针对上一轮回答漏洞进行连环深挖',
         evidence: prev.evidence,
       };
@@ -620,20 +711,26 @@ export class LlmClientService {
       (s) => s.name === activeBlueprint?.targetSymbolName,
     );
     const pickedEvidence =
-      blueprintTarget && blueprintSym
+      introEvidence ??
+      (blueprintTarget && blueprintSym
         ? {
             filePath: blueprintTarget.path,
             symbolName: blueprintSym.name,
             startLine: blueprintSym.startLine,
             endLine: blueprintSym.endLine,
           }
-        : pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys).evidence;
+        : pickFallbackEvidence(session.repoAnalysis.indexedFiles, usedKeys).evidence);
     const lineRange = `L${pickedEvidence.startLine}-L${pickedEvidence.endLine}`;
 
     if (roundKind === 'stress_test') {
       return {
         turnIndex,
-        question: `${stylePrefix}${strictnessPrefix}现在给你加压做个 10 倍流量推演：假如打到 \`${pickedEvidence.filePath}\` 的 \`${pickedEvidence.symbolName}\`（${lineRange}）的请求量突然飙升 10 倍，同时下游依赖出现超时抖动，这里最先雪崩的是什么资源？你会怎么做限流、熔断或降级取舍，并怎么量化恢复指标？`,
+        question: withConversationalOpening(
+          `${stylePrefix}${strictnessPrefix}现在给你加压做个 10 倍流量推演：假如打到 \`${pickedEvidence.filePath}\` 的 \`${pickedEvidence.symbolName}\`（${lineRange}）的请求量突然飙升 10 倍，同时下游依赖出现超时抖动，这里最先雪崩的是什么资源？你会怎么做限流、熔断或降级取舍，并怎么量化恢复指标？`,
+          session,
+          turnIndex,
+          effectiveMode,
+        ),
         intent: '极端故障与 10 倍流量压测推演',
         evidence: pickedEvidence,
       };
@@ -642,7 +739,12 @@ export class LlmClientService {
     if (roundKind === 'retrospective') {
       return {
         turnIndex,
-        question: `${stylePrefix}${strictnessPrefix}最后一轮做个踩坑复盘：回头看 \`${pickedEvidence.filePath}\` 的 \`${pickedEvidence.symbolName}\`（${lineRange}），如果重做一遍，你最想改掉的隐性技术债或架构缺陷是什么？怎样在不中断业务的前提下拆解重构并补齐离线单测？`,
+        question: withConversationalOpening(
+          `${stylePrefix}${strictnessPrefix}最后一轮做个踩坑复盘：回头看 \`${pickedEvidence.filePath}\` 的 \`${pickedEvidence.symbolName}\`（${lineRange}），如果重做一遍，你最想改掉的隐性技术债或架构缺陷是什么？怎样在不中断业务的前提下拆解重构并补齐离线单测？`,
+          session,
+          turnIndex,
+          effectiveMode,
+        ),
         intent: '项目踩坑复盘与架构演进取舍',
         evidence: pickedEvidence,
       };
@@ -651,7 +753,12 @@ export class LlmClientService {
     if (boundHotspot) {
       return {
         turnIndex,
-        question: `${stylePrefix}${strictnessPrefix}结合 \`${pickedEvidence.filePath}\` 的 \`${pickedEvidence.symbolName}\`（${lineRange}），我们深挖一个高频考点「${boundHotspot.title}」：${boundHotspot.probeAngle}`,
+        question: withConversationalOpening(
+          `${stylePrefix}${strictnessPrefix}结合 \`${pickedEvidence.filePath}\` 的 \`${pickedEvidence.symbolName}\`（${lineRange}），我们深挖一个高频考点「${boundHotspot.title}」：${boundHotspot.probeAngle}`,
+          session,
+          turnIndex,
+          effectiveMode,
+        ),
         intent: `高频考点深挖：${boundHotspot.title}`,
         evidence: pickedEvidence,
       };
@@ -663,7 +770,12 @@ export class LlmClientService {
 
     return {
       turnIndex,
-      question: `${stylePrefix}${strictnessPrefix}${angle.template(pickedEvidence.filePath, pickedEvidence.symbolName, lineRange)}`,
+      question: withConversationalOpening(
+        `${stylePrefix}${strictnessPrefix}${angle.template(pickedEvidence.filePath, pickedEvidence.symbolName, lineRange)}`,
+        session,
+        turnIndex,
+        effectiveMode,
+      ),
       intent: angle.intent,
       evidence: pickedEvidence,
     };

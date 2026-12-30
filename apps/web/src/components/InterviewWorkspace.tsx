@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   SubmitAnswerRequestSchema,
+  SubmitIntroPitchRequestSchema,
   type ApiErrorPayload,
   type CodeChallenge,
   type InterviewSessionState,
@@ -51,7 +52,13 @@ import {
 } from '../lib/draft-storage';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { resolveEditorLanguage } from '../lib/code-editor-lang';
-import { COMPANY_STYLE_LABELS, LLM_MODE_LABELS, SENIORITY_LABELS } from '../lib/labels';
+import { getWorkspaceVisibility, isRoundZeroPending } from '../lib/interview-mode';
+import {
+  COMPANY_STYLE_LABELS,
+  INTERVIEW_MODE_LABELS,
+  LLM_MODE_LABELS,
+  SENIORITY_LABELS,
+} from '../lib/labels';
 import {
   formatSpeechError,
   mergeSpeechTranscript,
@@ -87,8 +94,18 @@ interface BrowserSpeechRecognition {
   stop(): void;
 }
 
-function buildLocalFallbackHints(turn: InterviewTurnRecord): TurnProgressiveHints {
+function buildLocalFallbackHints(
+  turn: InterviewTurnRecord,
+  isEn = false,
+): TurnProgressiveHints {
   const { filePath, symbolName, startLine, endLine } = turn.evidence;
+  if (isEn) {
+    return {
+      level1: `Start around "${turn.intent}": clarify ${symbolName}'s contract and where the riskiest state transition occurs.`,
+      level2: `Inspect branches near ${filePath} [L${startLine}-L${endLine}] for missing guards on timeout, null, or concurrent updates.`,
+      level3: `Suggested 4-step outline: 1) Clarify ${symbolName}'s contract; 2) Trace [L${startLine}-L${endLine}]; 3) Cover failure & concurrency trade-offs; 4) State testability & metrics.`,
+    };
+  }
   return {
     level1: `先围绕「${turn.intent}」思考：${symbolName} 的核心职责与输入输出契约是什么？最关键的状态变化发生在哪里？`,
     level2: `查看 ${filePath} [L${startLine}-L${endLine}] 附近的分支逻辑，检查异常、空值、超时或并发场景下是否缺少守卫条件。`,
@@ -152,6 +169,15 @@ export function InterviewWorkspace({
   const [challengesByTurn, setChallengesByTurn] = useState<Record<number, CodeChallenge>>({});
   const [solvedTurns, setSolvedTurns] = useState<Record<number, boolean>>({});
   const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
+  const [introPitch, setIntroPitch] = useState('');
+  const isEn = session.companyStyle === 'faang_en';
+  const visibility = getWorkspaceVisibility(session.interviewMode);
+  const isIntroPending = isRoundZeroPending(session);
+  const isIntroPendingRef = useRef(isIntroPending);
+
+  useEffect(() => {
+    isIntroPendingRef.current = isIntroPending;
+  }, [isIntroPending]);
 
   const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
 
@@ -253,7 +279,9 @@ export function InterviewWorkspace({
         setInterimTranscript(interimChunk.trim());
         if (finalChunk.trim()) {
           setSpeechNotice('');
-          if (answerModeRef.current === 'structured') {
+          if (isIntroPendingRef.current) {
+            setIntroPitch((prev) => mergeSpeechTranscript(prev, finalChunk, 1_000));
+          } else if (answerModeRef.current === 'structured') {
             setStructuredFields((prev) => ({
               ...prev,
               core: mergeSpeechTranscript(prev.core, finalChunk, 1_500),
@@ -369,7 +397,7 @@ export function InterviewWorkspace({
     : undefined;
 
   const handleToggleHint = async () => {
-    if (!activeTurn || hintLoading) return;
+    if (!visibility.showProgressiveHints || !activeTurn || hintLoading) return;
     if (hintLevel > 0) {
       setHintLevel(0);
       return;
@@ -388,7 +416,7 @@ export function InterviewWorkspace({
       if (!res.ok) {
         setHintsByTurn((prev) => ({
           ...prev,
-          [activeTurn.turnIndex]: buildLocalFallbackHints(activeTurn),
+          [activeTurn.turnIndex]: buildLocalFallbackHints(activeTurn, isEn),
         }));
       } else {
         const data = (await res.json()) as TurnHintResponse;
@@ -398,7 +426,7 @@ export function InterviewWorkspace({
     } catch {
       setHintsByTurn((prev) => ({
         ...prev,
-        [activeTurn.turnIndex]: buildLocalFallbackHints(activeTurn),
+        [activeTurn.turnIndex]: buildLocalFallbackHints(activeTurn, isEn),
       }));
       setHintLevel(1);
     } finally {
@@ -437,9 +465,127 @@ export function InterviewWorkspace({
     setCodePatch((prev) => (prev.trim() ? prev : initialCode));
   };
 
+  const consumeInterviewSseStream = async (
+    body: ReadableStream<Uint8Array>,
+    onTurnOrReportReady: (evt: SseInterviewEvent) => void,
+  ) => {
+    const reader = body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? '';
+
+      for (const frame of frames) {
+        const dataLine = frame
+          .split('\n')
+          .find((line) => line.startsWith('data:'))
+          ?.slice(5)
+          .trim();
+        if (!dataLine) continue;
+
+        const evt = JSON.parse(dataLine) as SseInterviewEvent;
+        if (evt.type === 'stage') {
+          setActiveStage(evt.stage);
+          setStageMessage(evt.message);
+        } else if (evt.type === 'turn_evaluated') {
+          setLiveEvaluations((prev) => ({ ...prev, [evt.turnIndex]: evt.evaluation }));
+          if (visibility.showScoreToast) {
+            setScoreToast({ turnIndex: evt.turnIndex, evaluation: evt.evaluation });
+            if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = window.setTimeout(() => {
+              setScoreToast(null);
+            }, 4_500);
+          }
+        } else if (evt.type === 'turn_chunk') {
+          setStreamingTurnIndex(evt.turnIndex);
+          setStreamingText((prev) => prev + evt.delta);
+        } else if (evt.type === 'turn_chunk_reset') {
+          setStreamingTurnIndex(evt.turnIndex);
+          setStreamingText('');
+        } else if (evt.type === 'turn_ready' || evt.type === 'report_ready') {
+          onTurnOrReportReady(evt);
+        } else if (evt.type === 'error') {
+          setErrorMessage(evt.message);
+        }
+      }
+    }
+  };
+
+  const handleSubmitIntro = async (skip: boolean) => {
+    if (isStreaming) return;
+    const payload = SubmitIntroPitchRequestSchema.safeParse({
+      introPitch: skip ? '' : introPitch,
+      skip,
+    });
+    if (!payload.success) {
+      setErrorMessage(
+        isEn
+          ? 'Please write at least 10 characters about your project pain point and owned module, or click "Skip & Start Round 1".'
+          : (payload.error.issues[0]?.message ?? '请填写至少 10 字的开场自述，或点击跳过。'),
+      );
+      return;
+    }
+
+    if (isRecording) {
+      stopVoiceRecognition(false);
+    }
+
+    setErrorMessage('');
+    setIsStreaming(true);
+    setActiveStage('generating_question');
+    setStageMessage(
+      skip
+        ? isEn
+          ? 'Preparing your first code-grounded question…'
+          : '正在基于核心代码生成第 1 轮提问…'
+        : isEn
+          ? 'Reviewing your project pitch and anchoring Round 1 to your source code…'
+          : '正在结合你的项目自述，定位相关源码并生成第 1 问…',
+    );
+    setStreamingText('');
+    setStreamingTurnIndex(1);
+
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/interviews/${session.id}/intro-stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload.data),
+      });
+
+      if (!response.ok || !response.body) {
+        const errBody = (await response.json().catch(() => null)) as ApiErrorPayload | null;
+        setErrorMessage(formatApiError(errBody, response.status, isEn ? 'Start Round 1' : '开启第 1 轮'));
+        return;
+      }
+
+      await consumeInterviewSseStream(response.body, (evt) => {
+        if (evt.type === 'turn_ready') {
+          setIntroPitch('');
+          setStageMessage('');
+          setActiveStage(null);
+          setStreamingText('');
+          setStreamingTurnIndex(null);
+          setSelectedTurnIndex(evt.session.currentTurn);
+          setMobileTab('chat');
+          onSessionUpdate(evt.session);
+        }
+      });
+    } catch {
+      setErrorMessage(formatNetworkError('stream'));
+    } finally {
+      setIsStreaming(false);
+    }
+  };
+
   const handleSubmit = async (event?: React.FormEvent, overrideAnswer?: string) => {
     event?.preventDefault();
-    if (isStreaming) return;
+    if (isStreaming || isIntroPending) return;
 
     const submittedTurnIndex = session.currentTurn;
     const finalText = overrideAnswer ?? composedAnswer;
@@ -456,7 +602,13 @@ export function InterviewWorkspace({
     setErrorMessage('');
     setIsStreaming(true);
     setActiveStage('evaluating_answer');
-    setStageMessage('正在提交回答并启动评估管线…');
+    setStageMessage(
+      visibility.isRealistic
+        ? isEn
+          ? 'Interviewer is reviewing your answer…'
+          : '面试官正在理解你的回答…'
+        : '正在提交回答并启动评估管线…',
+    );
     setStreamingText('');
     setStreamingTurnIndex(null);
 
@@ -473,71 +625,23 @@ export function InterviewWorkspace({
         return;
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const frames = buffer.split('\n\n');
-        buffer = frames.pop() ?? '';
-
-        for (const frame of frames) {
-          const dataLine = frame
-            .split('\n')
-            .find((line) => line.startsWith('data:'))
-            ?.slice(5)
-            .trim();
-          if (!dataLine) continue;
-
-          const evt = JSON.parse(dataLine) as SseInterviewEvent;
-          if (evt.type === 'stage') {
-            setActiveStage(evt.stage);
-            setStageMessage(evt.message);
-          } else if (evt.type === 'turn_evaluated') {
-            setLiveEvaluations((prev) => ({ ...prev, [evt.turnIndex]: evt.evaluation }));
-            setScoreToast({ turnIndex: evt.turnIndex, evaluation: evt.evaluation });
-            if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-            toastTimerRef.current = window.setTimeout(() => {
-              setScoreToast(null);
-            }, 4_500);
-          } else if (evt.type === 'turn_chunk') {
-            setStreamingTurnIndex(evt.turnIndex);
-            setStreamingText((prev) => prev + evt.delta);
-          } else if (evt.type === 'turn_chunk_reset') {
-            setStreamingTurnIndex(evt.turnIndex);
-            setStreamingText('');
-          } else if (evt.type === 'turn_ready') {
-            clearTurnDraft(session.id, submittedTurnIndex);
-            setAnswer('');
-            setStructuredFields({ core: '', edge: '', tradeoff: '' });
-            setCodePatch('');
-            setShowPatchEditor(false);
-            setStageMessage('');
-            setActiveStage(null);
-            setStreamingText('');
-            setStreamingTurnIndex(null);
+      await consumeInterviewSseStream(response.body, (evt) => {
+        if (evt.type === 'turn_ready' || evt.type === 'report_ready') {
+          clearTurnDraft(session.id, submittedTurnIndex);
+          setAnswer('');
+          setStructuredFields({ core: '', edge: '', tradeoff: '' });
+          setCodePatch('');
+          setShowPatchEditor(false);
+          setStageMessage('');
+          setActiveStage(null);
+          setStreamingText('');
+          setStreamingTurnIndex(null);
+          if (evt.type === 'turn_ready') {
             setSelectedTurnIndex(evt.session.currentTurn);
-            onSessionUpdate(evt.session);
-          } else if (evt.type === 'report_ready') {
-            clearTurnDraft(session.id, submittedTurnIndex);
-            setAnswer('');
-            setStructuredFields({ core: '', edge: '', tradeoff: '' });
-            setCodePatch('');
-            setShowPatchEditor(false);
-            setStageMessage('');
-            setActiveStage(null);
-            setStreamingText('');
-            setStreamingTurnIndex(null);
-            onSessionUpdate(evt.session);
-          } else if (evt.type === 'error') {
-            setErrorMessage(evt.message);
           }
+          onSessionUpdate(evt.session);
         }
-      }
+      });
     } catch {
       setErrorMessage(formatNetworkError('stream'));
     } finally {
@@ -599,9 +703,13 @@ export function InterviewWorkspace({
             <span className="text-zinc-500">@{session.commitSha.slice(0, 7)}</span>
           </span>
           <span className="tabular-nums-text shrink-0 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300">
-            第 {session.currentTurn} / {session.maxTurns} 轮
+            {isIntroPending
+              ? isEn
+                ? 'Round 0 · Intro'
+                : '开场自述 · 第 0 轮'
+              : `第 ${session.currentTurn} / ${session.maxTurns} 轮`}
           </span>
-          {activeBlueprint && (
+          {!isIntroPending && activeBlueprint && (
             <span
               className={`hidden truncate rounded-md border px-2 py-0.5 font-sans text-[11px] md:inline-flex ${
                 activeBlueprint.roundKind === 'stress_test'
@@ -614,6 +722,11 @@ export function InterviewWorkspace({
               {activeBlueprint.label}
             </span>
           )}
+          {visibility.isRealistic && (
+            <span className="hidden shrink-0 rounded-md border border-zinc-500/40 bg-zinc-500/10 px-2 py-0.5 font-sans text-[11px] text-zinc-200 sm:inline-flex">
+              {INTERVIEW_MODE_LABELS.realistic}
+            </span>
+          )}
           {session.companyStyle && session.companyStyle !== 'general' && (
             <span className="hidden shrink-0 rounded-md border border-blue-400/30 bg-blue-500/10 px-2 py-0.5 font-sans text-[11px] text-blue-200 lg:inline-flex">
               {COMPANY_STYLE_LABELS[session.companyStyle]}
@@ -624,12 +737,14 @@ export function InterviewWorkspace({
               {SENIORITY_LABELS[session.seniority]}
             </span>
           )}
-          <span className="tabular-nums-text hidden shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 sm:inline-flex">
-            均分{' '}
-            <strong className="text-zinc-100">
-              {avgRubricScore !== null ? `${avgRubricScore}` : '--'}
-            </strong>
-          </span>
+          {!isIntroPending && visibility.showTopAvgScore && (
+            <span className="tabular-nums-text hidden shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300 sm:inline-flex">
+              均分{' '}
+              <strong className="text-zinc-100">
+                {avgRubricScore !== null ? `${avgRubricScore}` : '--'}
+              </strong>
+            </span>
+          )}
           {session.llmMode === 'mock' && (
             <span className="shrink-0 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-sans text-[11px] text-amber-300">
               {LLM_MODE_LABELS.mock}
@@ -663,7 +778,7 @@ export function InterviewWorkspace({
         </div>
       </div>
 
-      {scoreToast && (
+      {visibility.showScoreToast && scoreToast && (
         <div
           role="status"
           className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-3.5 py-2 font-mono text-xs text-emerald-100"
@@ -692,7 +807,11 @@ export function InterviewWorkspace({
             mobileTab === 'chat' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400'
           }`}
         >
-          对话 ({session.currentTurn}/{session.maxTurns})
+          {isIntroPending
+            ? isEn
+              ? 'Intro Pitch'
+              : '开场自述'
+            : `对话 (${session.currentTurn}/${session.maxTurns})`}
         </button>
         <button
           type="button"
@@ -704,23 +823,25 @@ export function InterviewWorkspace({
             mobileTab === 'code' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400'
           }`}
         >
-          代码证据
+          {isIntroPending ? (isEn ? 'Repo Overview' : '仓库概览') : '代码证据'}
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            setMobileTab('challenge');
-            setRightTab('challenge');
-          }}
-          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-colors duration-150 ${
-            mobileTab === 'challenge' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400'
-          }`}
-        >
-          代码实战
-          {inspectedTurn && solvedTurns[inspectedTurn.turnIndex] && (
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-          )}
-        </button>
+        {!isIntroPending && (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('challenge');
+              setRightTab('challenge');
+            }}
+            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-colors duration-150 ${
+              mobileTab === 'challenge' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400'
+            }`}
+          >
+            代码实战
+            {inspectedTurn && solvedTurns[inspectedTurn.turnIndex] && (
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            )}
+          </button>
+        )}
       </div>
 
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-12">
@@ -729,6 +850,193 @@ export function InterviewWorkspace({
             mobileTab === 'chat' ? 'flex' : 'hidden'
           }`}
         >
+          {isIntroPending ? (
+            <div className="flex min-h-0 flex-1 flex-col justify-between gap-4 overflow-y-auto p-5 sm:p-6">
+              <div className="space-y-4">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
+                    {isEn ? 'Round 0 · Optional Warm-up' : '第 0 轮 · 选填开场'}
+                  </span>
+                  <h2 className="mt-3 text-lg font-semibold tracking-tight text-zinc-50">
+                    {isEn
+                      ? '30–60s Project Intro Pitch'
+                      : '30–60 秒项目开场自述'}
+                  </h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">
+                    {isEn
+                      ? 'Briefly share what problem this project solves and which module you owned. The interviewer will anchor Round 1 directly to your code—or skip straight in.'
+                      : '用一两句话说说项目解决的核心痛点，以及你亲自负责的模块。面试官会顺着你的自述切入真实源码，也可以直接跳过开始第 1 问。'}
+                  </p>
+                </div>
+
+                <ul className="grid gap-2 text-xs text-zinc-300 sm:grid-cols-2">
+                  <li className="rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3 py-2.5">
+                    <span className="font-mono text-[10px] text-zinc-500">01</span>
+                    <p className="mt-1 leading-relaxed">
+                      {isEn
+                        ? 'Problem & context: What bottleneck or user pain point drove this design?'
+                        : '业务/技术痛点：这个项目解决了什么实际问题？'}
+                    </p>
+                  </li>
+                  <li className="rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3 py-2.5">
+                    <span className="font-mono text-[10px] text-zinc-500">02</span>
+                    <p className="mt-1 leading-relaxed">
+                      {isEn
+                        ? 'Your ownership: Click a module on the right or name the key file/function you built.'
+                        : '个人负责模块：可直接点击右侧核心文件名，点明你最想被深挖的部分。'}
+                    </p>
+                  </li>
+                </ul>
+
+                {(isRecording || interimTranscript) && (
+                  <div
+                    role="status"
+                    className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-xs text-zinc-300"
+                  >
+                    <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" />
+                    <span className="min-w-0 truncate italic text-zinc-400">
+                      {interimTranscript ||
+                        (isEn
+                          ? 'Listening… speak briefly about your project and owned modules.'
+                          : '正在聆听，请简述项目痛点与负责模块…')}
+                    </span>
+                  </div>
+                )}
+
+                {speechNotice && (
+                  <div
+                    role="status"
+                    className="flex items-start justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-100"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <span>{speechNotice}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSpeechNotice('')}
+                      aria-label={isEn ? 'Dismiss voice notice' : '关闭语音提示'}
+                      className="shrink-0 text-amber-300/80 hover:text-amber-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div>
+                  <textarea
+                    rows={5}
+                    maxLength={1_000}
+                    value={introPitch}
+                    disabled={isStreaming}
+                    onChange={(e) => setIntroPitch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        void handleSubmitIntro(false);
+                      }
+                    }}
+                    placeholder={
+                      isEn
+                        ? 'Example: This service handles high-concurrency API caching. I owned cache deduplication and timeout fallbacks inside src/cache.ts...'
+                        : '示例：这个项目解决了高并发请求重复回源的问题，我主要负责缓存去重与超时降级模块，核心逻辑在……'
+                    }
+                    className="w-full resize-none rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-3 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 transition-colors duration-150 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20 disabled:opacity-60"
+                  />
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-zinc-500">
+                    <button
+                      type="button"
+                      disabled={isStreaming}
+                      onClick={toggleVoiceInput}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-sans text-[11px] transition active:scale-[0.98] disabled:opacity-50 ${
+                        isRecording
+                          ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                          : !speechSupported
+                            ? 'border-white/[0.08] bg-white/[0.02] text-zinc-500 hover:text-zinc-300'
+                            : 'border-white/[0.1] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      {isRecording ? (
+                        <>
+                          <MicOff className="h-3 w-3" />
+                          {isEn ? 'Stop Recording' : '停止录音'}
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="h-3 w-3" />
+                          {speechSupported
+                            ? isEn
+                              ? 'Voice Pitch'
+                              : '语音口述'
+                            : isEn
+                              ? 'Voice Guide'
+                              : '语音说明'}
+                        </>
+                      )}
+                    </button>
+                    <span className="tabular-nums-text">{introPitch.length} / 1000</span>
+                  </div>
+                </div>
+
+                {streamingText && (
+                  <div className="rounded-lg border border-white/[0.12] bg-[var(--bg-elevated)] p-4">
+                    <p className="mb-2 font-mono text-[11px] text-emerald-400">
+                      {isEn
+                        ? 'Interviewer · Round 1 (streaming…)'
+                        : '面试官 · 第 1 轮（流式提问中…）'}
+                    </p>
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
+                      {streamingText}
+                      <span
+                        className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-zinc-300 align-middle"
+                        aria-hidden="true"
+                      />
+                    </p>
+                  </div>
+                )}
+
+                {errorMessage && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
+                  >
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    <span>{errorMessage}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2.5 border-t border-[var(--border-subtle)] pt-4 sm:flex-row">
+                <button
+                  type="button"
+                  disabled={isStreaming}
+                  onClick={() => void handleSubmitIntro(false)}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-zinc-100 px-4 py-2.5 text-sm font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isStreaming ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      {stageMessage || (isEn ? 'Starting Round 1…' : '正在生成第 1 问…')}
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4" />
+                      {isEn ? 'Submit Intro & Start Round 1' : '提交自述，进入第 1 问'}
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={isStreaming}
+                  onClick={() => void handleSubmitIntro(true)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.03] px-4 py-2.5 text-sm font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.08] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <SkipForward className="h-4 w-4" />
+                  {isEn ? 'Skip & Start Round 1' : '跳过，直接开问'}
+                </button>
+              </div>
+            </div>
+          ) : (
+          <>
           <div
             ref={chatScrollRef}
             className="min-h-0 max-h-[52dvh] flex-1 space-y-4 overflow-y-auto p-4 sm:max-h-[58dvh] sm:p-5 lg:max-h-none"
@@ -784,7 +1092,7 @@ export function InterviewWorkspace({
                         </p>
                       </div>
 
-                      {evaluation && (
+                      {visibility.showTurnEvaluationCard && evaluation && (
                         <div className="rounded border border-slate-800 bg-[var(--bg-elevated)] px-3 py-2 text-xs">
                           <button
                             type="button"
@@ -908,11 +1216,60 @@ export function InterviewWorkspace({
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                  {[
-                    { key: 'eval', label: '① 评估回答', done: activeStage !== 'evaluating_answer' && activeStage !== null, active: activeStage === 'evaluating_answer' },
-                    { key: 'verify', label: '② 校验证据', done: activeStage === 'generating_question' || activeStage === 'generating_report', active: activeStage === 'selecting_evidence' || activeStage === 'verifying_evidence' },
-                    { key: 'gen', label: '③ 生成追问', done: false, active: activeStage === 'generating_question' || activeStage === 'generating_report' },
-                  ].map((step) => (
+                  {(visibility.isRealistic
+                    ? [
+                        {
+                          key: 'eval',
+                          label: isEn ? '① Listening' : '① 理解回答',
+                          done: activeStage !== 'evaluating_answer' && activeStage !== null,
+                          active: activeStage === 'evaluating_answer',
+                        },
+                        {
+                          key: 'verify',
+                          label: isEn ? '② Inspecting' : '② 定位源码',
+                          done:
+                            activeStage === 'generating_question' ||
+                            activeStage === 'generating_report',
+                          active:
+                            activeStage === 'selecting_evidence' ||
+                            activeStage === 'verifying_evidence',
+                        },
+                        {
+                          key: 'gen',
+                          label: isEn ? '③ Asking' : '③ 组织追问',
+                          done: false,
+                          active:
+                            activeStage === 'generating_question' ||
+                            activeStage === 'generating_report',
+                        },
+                      ]
+                    : [
+                        {
+                          key: 'eval',
+                          label: '① 评估回答',
+                          done: activeStage !== 'evaluating_answer' && activeStage !== null,
+                          active: activeStage === 'evaluating_answer',
+                        },
+                        {
+                          key: 'verify',
+                          label: '② 校验证据',
+                          done:
+                            activeStage === 'generating_question' ||
+                            activeStage === 'generating_report',
+                          active:
+                            activeStage === 'selecting_evidence' ||
+                            activeStage === 'verifying_evidence',
+                        },
+                        {
+                          key: 'gen',
+                          label: '③ 生成追问',
+                          done: false,
+                          active:
+                            activeStage === 'generating_question' ||
+                            activeStage === 'generating_report',
+                        },
+                      ]
+                  ).map((step) => (
                     <div
                       key={step.key}
                       className={`rounded-md border px-2 py-1 text-center transition ${
@@ -974,7 +1331,7 @@ export function InterviewWorkspace({
               </div>
             )}
 
-            {hintLevel >= 1 && activeHints && (
+            {visibility.showProgressiveHints && hintLevel >= 1 && activeHints && (
               <div className="mb-3 space-y-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-3 text-xs leading-relaxed text-zinc-200">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
@@ -1097,25 +1454,27 @@ export function InterviewWorkspace({
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                {[
-                  { label: '代码引用', ok: answerSignals.hasCodeRef },
-                  { label: '边界容错', ok: answerSignals.hasEdgeCase },
-                  { label: '取舍指标', ok: answerSignals.hasTradeoffMetric },
-                ].map((chip) => (
-                  <span
-                    key={chip.label}
-                    className={`rounded-full border px-2 py-0.5 transition ${
-                      chip.ok
-                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                        : 'border-white/[0.08] bg-white/[0.02] text-slate-500'
-                    }`}
-                  >
-                    {chip.ok ? '✓ ' : ''}
-                    {chip.label}
-                  </span>
-                ))}
-              </div>
+              {visibility.showAnswerSignalChips && (
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                  {[
+                    { label: '代码引用', ok: answerSignals.hasCodeRef },
+                    { label: '边界容错', ok: answerSignals.hasEdgeCase },
+                    { label: '取舍指标', ok: answerSignals.hasTradeoffMetric },
+                  ].map((chip) => (
+                    <span
+                      key={chip.label}
+                      className={`rounded-full border px-2 py-0.5 transition ${
+                        chip.ok
+                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                          : 'border-white/[0.08] bg-white/[0.02] text-slate-500'
+                      }`}
+                    >
+                      {chip.ok ? '✓ ' : ''}
+                      {chip.label}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {answerMode === 'free' ? (
@@ -1209,23 +1568,25 @@ export function InterviewWorkspace({
                   <PencilLine className="h-3 w-3" />
                   代码补丁
                 </button>
-                <button
-                  type="button"
-                  disabled={hintLoading || !activeTurn}
-                  onClick={() => void handleToggleHint()}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] transition active:scale-[0.98] disabled:opacity-50 ${
-                    hintLevel > 0
-                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                      : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]'
-                  }`}
-                >
-                  {hintLoading ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Lightbulb className="h-3 w-3" />
-                  )}
-                  {hintLoading ? '生成提示中…' : hintLevel > 0 ? '收起提示' : '需要提示'}
-                </button>
+                {visibility.showProgressiveHints && (
+                  <button
+                    type="button"
+                    disabled={hintLoading || !activeTurn}
+                    onClick={() => void handleToggleHint()}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-[11px] transition active:scale-[0.98] disabled:opacity-50 ${
+                      hintLevel > 0
+                        ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                        : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {hintLoading ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Lightbulb className="h-3 w-3" />
+                    )}
+                    {hintLoading ? '生成提示中…' : hintLevel > 0 ? '收起提示' : '需要提示'}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={isStreaming || isFinishing || !activeTurn}
@@ -1233,13 +1594,15 @@ export function InterviewWorkspace({
                     if (!activeTurn) return;
                     void handleSubmit(
                       undefined,
-                      `[跳过本题] 当前对 ${activeTurn.evidence.symbolName} 暂不熟悉，请给出参考思路并进入下一题。`,
+                      isEn
+                        ? `[SKIP] I am not familiar with ${activeTurn.evidence.symbolName} right now; please move on to the next topic.`
+                        : `[跳过本题] 当前对 ${activeTurn.evidence.symbolName} 暂不熟悉，请给出参考思路并进入下一题。`,
                     );
                   }}
                   className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.03] px-2.5 py-0.5 font-sans text-[11px] text-slate-300 transition hover:bg-white/[0.08] active:scale-[0.98] disabled:opacity-50"
                 >
                   <SkipForward className="h-3 w-3" />
-                  跳过本题
+                  {isEn ? 'Skip Turn' : '跳过本题'}
                 </button>
                 <button
                   type="button"
@@ -1321,6 +1684,8 @@ export function InterviewWorkspace({
               )}
             </button>
           </form>
+          </>
+          )}
         </div>
 
         <aside
@@ -1334,10 +1699,73 @@ export function InterviewWorkspace({
             className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition-colors duration-150 hover:bg-white/[0.07] hover:text-zinc-100 lg:hidden"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            返回作答
+            {isIntroPending ? (isEn ? 'Back to Intro' : '返回自述') : '返回作答'}
           </button>
 
-          <div className="surface-card hidden shrink-0 rounded-xl p-1 font-mono text-[11px] lg:flex">
+          {isIntroPending ? (
+            <div className="surface-card flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto rounded-xl p-5">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                  <Code2 className="h-4 w-4 text-zinc-400" />
+                  {isEn ? 'Core Modules Snapshot' : '仓库核心模块速览'}
+                </h3>
+                <p className="mt-1 text-xs text-zinc-400">
+                  {isEn
+                    ? 'Click any module below to mention it in your intro pitch.'
+                    : '点击下方核心文件，可快速插入到左侧自述中。'}
+                </p>
+              </div>
+
+              {session.repoAnalysis.techStackFingerprints &&
+                session.repoAnalysis.techStackFingerprints.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {session.repoAnalysis.techStackFingerprints.slice(0, 8).map((fp) => (
+                      <span
+                        key={fp.id}
+                        className="rounded-md border border-white/[0.08] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[11px] text-zinc-300"
+                      >
+                        {fp.name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+              <div className="space-y-2">
+                {session.repoAnalysis.indexedFiles.slice(0, 6).map((file) => (
+                  <button
+                    key={file.path}
+                    type="button"
+                    onClick={() => {
+                      setIntroPitch((prev) => {
+                        if (prev.includes(file.path)) return prev;
+                        const next = prev.trim() ? `${prev.trim()} ${file.path}` : file.path;
+                        return next.slice(0, 1_000);
+                      });
+                      setMobileTab('chat');
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3 py-2 text-left transition-colors duration-150 hover:border-blue-400/40 hover:bg-white/[0.05]"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-xs text-zinc-200">{file.path}</p>
+                      {file.symbols.length > 0 && (
+                        <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-500">
+                          {file.symbols
+                            .slice(0, 3)
+                            .map((s) => s.name)
+                            .join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                    <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                      {file.language}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="surface-card hidden shrink-0 rounded-xl p-1 font-mono text-[11px] lg:flex">
             <button
               type="button"
               onClick={() => setRightTab('evidence')}
@@ -1425,6 +1853,8 @@ export function InterviewWorkspace({
                 </div>
               ))}
           </div>
+            </>
+          )}
         </aside>
       </div>
     </div>

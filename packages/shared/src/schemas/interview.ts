@@ -72,6 +72,13 @@ export const CreateInterviewRequestSchema = z.object({
   companyStyle: CompanyStyleSchema.optional().default('general'),
   seniority: SenioritySchema.optional().default('junior'),
   interviewMode: InterviewModeSchema.optional().default('practice'),
+  introPitch: z
+    .string()
+    .trim()
+    .max(1_000, '开场自述不能超过 1,000 个字符。')
+    .optional()
+    .default(''),
+  enableIntroRound: z.boolean().optional().default(false),
 });
 export type CreateInterviewRequest = z.infer<typeof CreateInterviewRequestSchema>;
 

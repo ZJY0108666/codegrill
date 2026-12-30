@@ -1123,4 +1123,187 @@ describe('InterviewService', () => {
     }
     expect(cjkRegex.test(session.reportMarkdown ?? '')).toBe(false);
   });
+
+  it('supports optional Round-0 introPitch submit and skip flows', async () => {
+    const multiFileAnalysis: RepoAnalysisResult = {
+      ...MOCK_ANALYSIS,
+      indexedFiles: [
+        ...MOCK_ANALYSIS.indexedFiles,
+        {
+          path: 'src/worker.ts',
+          language: 'typescript',
+          sizeBytes: 2_400,
+          lineCount: 80,
+          score: 12,
+          scoreReasons: ['role:worker'],
+          symbols: [
+            {
+              name: 'dispatchJobs',
+              kind: 'function',
+              signature: 'export function dispatchJobs(batchSize: number)',
+              startLine: 5,
+              endLine: 45,
+              exported: true,
+            },
+          ],
+          previewSnippet: 'export function dispatchJobs(batchSize: number) { return batchSize; }',
+        },
+      ],
+    };
+    const analyzer = {
+      analyze: vi.fn().mockResolvedValue(multiFileAnalysis),
+    } as unknown as RepoAnalyzerService;
+    const service = new InterviewService(analyzer, new LlmClientService(), new SessionStoreService());
+
+    // Submit intro pitch flow
+    const pending = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责后端高并发任务队列设计与稳定性治理，熟悉 TypeScript。',
+      targetRole: 'backend',
+      enableIntroRound: true,
+      maxTurns: 4,
+    });
+    expect(pending.introStatus).toBe('pending');
+    expect(pending.turns).toHaveLength(0);
+
+    await expect(
+      service.submitAnswer(pending.id, { answer: '尝试提前回答应该被拒绝。' }),
+    ).rejects.toMatchObject({ httpStatus: 409 });
+
+    const introEvents: SseInterviewEvent[] = [];
+    const started = await service.submitIntroPitchWithProgress(
+      pending.id,
+      { introPitch: '这个项目解决了异步任务积压问题，我主要负责 src/worker.ts 的 dispatchJobs 调度。' },
+      (evt) => introEvents.push(evt),
+    );
+    expect(started.introStatus).toBe('submitted');
+    expect(started.introPitch).toContain('dispatchJobs');
+    expect(started.turns).toHaveLength(1);
+    expect(started.turns[0]?.evidence.filePath).toBe('src/worker.ts');
+    expect(started.turns[0]?.interviewerReaction).toBeTruthy();
+    expect(introEvents.some((e) => e.type === 'turn_chunk')).toBe(true);
+
+    // Skip Round-0 flow
+    const skippedPending = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责后端高并发任务队列设计与稳定性治理，熟悉 TypeScript。',
+      targetRole: 'backend',
+      enableIntroRound: true,
+      maxTurns: 4,
+    });
+    const skipped = await service.submitIntroPitch(skippedPending.id, { skip: true });
+    expect(skipped.introStatus).toBe('skipped');
+    expect(skipped.turns).toHaveLength(1);
+    expect(skipped.turns[0]?.interviewerReaction).toBeUndefined();
+  });
+
+  it('masks mid-interview scores in realistic mode and preserves two-stage streaming with natural reaction', async () => {
+    const cjkRegex = /[\u4e00-\u9fa5]/;
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const store = new SessionStoreService();
+    const service = new InterviewService(analyzer, llm, store);
+
+    // 1. Mock realistic Chinese flow
+    let zhSession = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责后端缓存架构设计与高并发治理，深入理解 TypeScript。',
+      targetRole: 'backend',
+      interviewMode: 'realistic',
+      enableIntroRound: true,
+      maxTurns: 4,
+    });
+    zhSession = await service.submitIntroPitch(zhSession.id, {
+      introPitch: '我负责缓存模块 src/cache.ts 的设计与高并发稳定性保障。',
+    });
+
+    const zhEvents: SseInterviewEvent[] = [];
+    zhSession = await service.submitAnswerWithProgress(
+      zhSession.id,
+      { answer: '目前主要用一个 Map 存起来，还没来得及加并发锁和超时控制。' },
+      (evt) => zhEvents.push(evt),
+    );
+    expect(zhEvents.some((e) => e.type === 'turn_evaluated')).toBe(false);
+    for (const evt of zhEvents) {
+      if (evt.type === 'stage') {
+        expect(evt.message).not.toMatch(/\d\/5/);
+      }
+    }
+    expect(zhSession.turns[0]?.evaluation).toBeDefined();
+    expect(zhSession.turns[1]?.interviewerReaction).toBeTruthy();
+
+    // 2. Live two-stage streaming realistic faang_en flow
+    const enService = new InterviewService(analyzer, llm, new SessionStoreService());
+    let enSession = await enService.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: 'Senior backend engineer building resilient low-latency caches.',
+      targetRole: 'backend',
+      companyStyle: 'faang_en',
+      interviewMode: 'realistic',
+      enableIntroRound: true,
+      maxTurns: 4,
+    });
+    enSession = await enService.submitIntroPitch(enSession.id, {
+      introPitch: 'I built the caching layer around src/cache.ts and owned getCache.',
+    });
+    expect(cjkRegex.test(enSession.turns[0]?.question ?? '')).toBe(false);
+
+    vi.spyOn(llm, 'getMode').mockReturnValue('live');
+    vi.spyOn(llm, 'generateJson').mockResolvedValueOnce({
+      rawJson: JSON.stringify({
+        depthScore: 3,
+        coveredPoints: ['Outlined basic cache map'],
+        gapSummary: 'Missing concurrent miss deduplication and timeout fallback',
+        action: 'follow_up',
+        referenceAnswerHint: 'Clarify invariants and deduplicate concurrent misses.',
+        rubric: {
+          accuracy: 16,
+          edgeCases: 12,
+          depthAndTradeoff: 13,
+          clarity: 15,
+          totalScore: 56,
+          missingPoints: ['No timeout cap'],
+          scoreRationale: 'Covered happy path only.',
+        },
+      }),
+      tokensUsed: 90,
+    });
+    vi.spyOn(llm, 'generateTextStream').mockImplementationOnce(async (_messages, _tier, options) => {
+      const payload = [
+        'You nailed the happy path, though concurrent cache misses still leave a gap.',
+        '',
+        'In `src/cache.ts`, how would `getCache` prevent duplicate upstream calls under a spike?',
+        QUESTION_META_DELIMITER,
+        '{"intent":"Probe concurrent miss deduplication","evidence":{"filePath":"src/cache.ts","symbolName":"getCache","startLine":10,"endLine":45}}',
+      ].join('\n');
+      for (let i = 0; i < payload.length; i += 11) {
+        options.onDelta(payload.slice(i, i + 11));
+      }
+      return { fullText: payload, tokensUsed: 140 };
+    });
+
+    const enEvents: SseInterviewEvent[] = [];
+    enSession = await enService.submitAnswerWithProgress(
+      enSession.id,
+      { answer: 'I store entries in a local map and return them directly when present.' },
+      (evt) => enEvents.push(evt),
+    );
+    expect(enEvents.some((e) => e.type === 'turn_evaluated')).toBe(false);
+    const streamed = enEvents
+      .filter((e): e is Extract<SseInterviewEvent, { type: 'turn_chunk' }> => e.type === 'turn_chunk')
+      .map((e) => e.delta)
+      .join('');
+    expect(streamed).toContain('You nailed the happy path');
+    expect(streamed).not.toContain(QUESTION_META_DELIMITER);
+    expect(enSession.turns[1]?.interviewerReaction).toBe(
+      'You nailed the happy path, though concurrent cache misses still leave a gap.',
+    );
+    expect(cjkRegex.test(enSession.turns[1]?.question ?? '')).toBe(false);
+    for (const evt of enEvents) {
+      if (evt.type === 'stage') {
+        expect(cjkRegex.test(evt.message)).toBe(false);
+        expect(evt.message).not.toMatch(/\d\/5/);
+      }
+    }
+  });
 });

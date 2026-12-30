@@ -12,6 +12,7 @@ import {
   ReviewCodeChallengeSchema,
   SandboxCodeChallengeSchema,
   SubmitAnswerRequestSchema,
+  SubmitIntroPitchRequestSchema,
   TurnEvaluationSchema,
   TurnProgressiveHintsSchema,
   type CodeChallenge,
@@ -83,6 +84,19 @@ function splitForMockStream(text: string, size = 10): string[] {
 
 function delayMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function extractInterviewerReaction(questionText: string): string | undefined {
+  const parts = questionText
+    .trim()
+    .split(/\r?\n\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length < 2) return undefined;
+  const first = parts[0]!;
+  if (first.length < 10 || first.length > 220) return undefined;
+  if (first.endsWith('?') || first.endsWith('？')) return undefined;
+  return first;
 }
 
 const HINT_CONTROL_FLOW_REGEX = /\b(if|return|await|catch|throw|try|for|switch)\b|=>|=/;
@@ -218,6 +232,8 @@ export class InterviewService {
       companyStyle: parsed.data.companyStyle,
       limit: Math.max(6, parsed.data.maxTurns),
     });
+    const trimmedIntro = parsed.data.introPitch.trim();
+    const waitForIntro = Boolean(parsed.data.enableIntroRound) && trimmedIntro.length === 0;
     const now = new Date().toISOString();
     const session: InterviewSessionState = {
       id: crypto.randomUUID(),
@@ -229,6 +245,8 @@ export class InterviewService {
       companyStyle: parsed.data.companyStyle,
       seniority: parsed.data.seniority,
       interviewMode: parsed.data.interviewMode,
+      ...(trimmedIntro ? { introPitch: trimmedIntro, introStatus: 'submitted' as const } : {}),
+      ...(waitForIntro ? { introStatus: 'pending' as const } : {}),
       focusNote: parsed.data.focusNote,
       jdText: parsed.data.jdText,
       status: 'INTERVIEWING',
@@ -255,16 +273,17 @@ export class InterviewService {
       updatedAt: now,
     };
 
-    const { turn, tokensUsed } = await this.generateTurnWithVerification(session, 1, {
-      mode: 'next_topic',
-    });
-    session.turns.push(turn);
-    session.tokenUsed += tokensUsed;
-    session.updatedAt = new Date().toISOString();
+    if (!waitForIntro) {
+      const { turn, tokensUsed } = await this.generateTurnWithVerification(session, 1, {
+        mode: 'next_topic',
+      });
+      session.turns.push(turn);
+      session.tokenUsed += tokensUsed;
+      session.updatedAt = new Date().toISOString();
+      this.telemetry?.addTokens(tokensUsed);
+    }
 
     this.telemetry?.recordSessionCreated();
-    this.telemetry?.addTokens(tokensUsed);
-
     return this.sessionStore.create(session, clientIdHash);
   }
 
@@ -329,6 +348,124 @@ export class InterviewService {
       })),
       createdAt: session.createdAt,
     };
+  }
+
+  async submitIntroPitch(id: string, rawBody: unknown): Promise<InterviewSessionState> {
+    return this.submitIntroPitchWithProgress(id, rawBody);
+  }
+
+  async submitIntroPitchWithProgress(
+    id: string,
+    rawBody: unknown,
+    onEvent?: (evt: SseInterviewEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<InterviewSessionState> {
+    const parsed = SubmitIntroPitchRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const message = parsed.error.issues[0]?.message ?? '开场自述参数不合法。';
+      throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, message, 400);
+    }
+
+    if (this.activeSessionLocks.has(id)) {
+      throw new RepoAnalyzerError(
+        ErrorCode.SESSION_BUSY,
+        '当前会话正在处理中，请稍候片刻再试。',
+        409,
+      );
+    }
+
+    this.activeSessionLocks.add(id);
+    try {
+      const session = await this.getSession(id);
+      if (session.status !== 'INTERVIEWING') {
+        throw new RepoAnalyzerError(
+          ErrorCode.INTERNAL_ERROR,
+          '该面试会话已结束，无法提交开场自述。',
+          409,
+        );
+      }
+      if (session.turns.some((t) => Boolean(t.userAnswer?.trim()))) {
+        throw new RepoAnalyzerError(
+          ErrorCode.INTERNAL_ERROR,
+          '面试已开始正式作答，无法修改开场自述。',
+          409,
+        );
+      }
+
+      const isEn = session.companyStyle === 'faang_en';
+      if (parsed.data.skip) {
+        session.introStatus = 'skipped';
+        if (session.turns.length === 0) {
+          onEvent?.({
+            type: 'stage',
+            stage: 'generating_question',
+            message: isEn
+              ? 'Preparing your first code-grounded question…'
+              : '正在基于核心代码生成第 1 轮提问…',
+          });
+          const { turn, tokensUsed } = await this.generateTurnWithVerification(session, 1, {
+            mode: 'next_topic',
+            signal,
+            ...(onEvent
+              ? {
+                  onVerifying: () =>
+                    onEvent({
+                      type: 'stage',
+                      stage: 'verifying_evidence',
+                      message: isEn
+                        ? 'Verifying referenced file paths and line numbers…'
+                        : '正在强校验追问引用的文件路径、符号与行号…',
+                    }),
+                  onChunk: (delta: string) => onEvent({ type: 'turn_chunk', turnIndex: 1, delta }),
+                  onReset: () => onEvent({ type: 'turn_chunk_reset', turnIndex: 1 }),
+                }
+              : {}),
+          });
+          session.turns = [turn];
+          session.currentTurn = 1;
+          session.tokenUsed += tokensUsed;
+          this.telemetry?.addTokens(tokensUsed);
+        }
+      } else {
+        session.introPitch = parsed.data.introPitch;
+        session.introStatus = 'submitted';
+        session.turns = [];
+        onEvent?.({
+          type: 'stage',
+          stage: 'generating_question',
+          message: isEn
+            ? 'Reviewing your project pitch and anchoring Round 1 to your source code…'
+            : '正在结合你的项目自述，定位相关源码并生成第 1 问…',
+        });
+        const { turn, tokensUsed } = await this.generateTurnWithVerification(session, 1, {
+          mode: 'next_topic',
+          signal,
+          ...(onEvent
+            ? {
+                onVerifying: () =>
+                  onEvent({
+                    type: 'stage',
+                    stage: 'verifying_evidence',
+                    message: isEn
+                      ? 'Verifying referenced file paths and line numbers…'
+                      : '正在强校验追问引用的文件路径、符号与行号…',
+                  }),
+                onChunk: (delta: string) => onEvent({ type: 'turn_chunk', turnIndex: 1, delta }),
+                onReset: () => onEvent({ type: 'turn_chunk_reset', turnIndex: 1 }),
+              }
+            : {}),
+        });
+        session.turns = [turn];
+        session.currentTurn = 1;
+        session.tokenUsed += tokensUsed;
+        this.telemetry?.addTokens(tokensUsed);
+      }
+
+      session.updatedAt = new Date().toISOString();
+      return this.sessionStore.update(session);
+    } finally {
+      this.activeSessionLocks.delete(id);
+    }
   }
 
   async submitAnswer(id: string, rawBody: unknown): Promise<InterviewSessionState> {
@@ -768,8 +905,15 @@ export class InterviewService {
 
     const activeTurn = session.turns[session.turns.length - 1];
     if (!activeTurn) {
-      throw new RepoAnalyzerError(ErrorCode.INTERNAL_ERROR, '会话缺少当前提问轮次。', 500);
+      throw new RepoAnalyzerError(
+        ErrorCode.INTERNAL_ERROR,
+        '请先完成或跳过第 0 轮项目开场自述，再开始作答。',
+        409,
+      );
     }
+
+    const isRealistic = session.interviewMode === 'realistic';
+    const isEn = session.companyStyle === 'faang_en';
 
     activeTurn.userAnswer = parsed.data.answer;
     activeTurn.answeredAt = new Date().toISOString();
@@ -777,7 +921,11 @@ export class InterviewService {
     onEvent?.({
       type: 'stage',
       stage: 'evaluating_answer',
-      message: `正在评估第 ${activeTurn.turnIndex} 轮回答深度与技术漏洞…`,
+      message: isRealistic
+        ? isEn
+          ? 'Interviewer is reviewing your answer…'
+          : '面试官正在理解你的回答…'
+        : `正在评估第 ${activeTurn.turnIndex} 轮回答深度与技术漏洞…`,
     });
 
     const consecutive = countConsecutiveSameFileTurns(session.turns);
@@ -802,11 +950,13 @@ export class InterviewService {
     session.tokenUsed += evalTokens;
     this.telemetry?.addTokens(evalTokens);
 
-    onEvent?.({
-      type: 'turn_evaluated',
-      turnIndex: activeTurn.turnIndex,
-      evaluation,
-    });
+    if (!isRealistic) {
+      onEvent?.({
+        type: 'turn_evaluated',
+        turnIndex: activeTurn.turnIndex,
+        evaluation,
+      });
+    }
 
     if (session.currentTurn < session.maxTurns) {
       const mode: 'follow_up' | 'next_topic' =
@@ -815,8 +965,15 @@ export class InterviewService {
       onEvent?.({
         type: 'stage',
         stage: 'selecting_evidence',
-        message:
-          mode === 'follow_up'
+        message: isRealistic
+          ? mode === 'follow_up'
+            ? isEn
+              ? 'Digging deeper into the module you just discussed…'
+              : `顺着刚才的回答继续深挖 ${activeTurn.evidence.filePath}…`
+            : isEn
+              ? 'Reviewing the next core module…'
+              : '面试官正在查看下一个核心模块…'
+          : mode === 'follow_up'
             ? `回答深度 ${evaluation.depthScore}/5，锁定 ${activeTurn.evidence.filePath} 继续连环深挖…`
             : '正在筛选下一个核心代码证据…',
       });
@@ -824,7 +981,11 @@ export class InterviewService {
       onEvent?.({
         type: 'stage',
         stage: 'generating_question',
-        message: `正在生成第 ${nextTurnIndex}/${session.maxTurns} 轮追问…`,
+        message: isRealistic
+          ? isEn
+            ? 'Interviewer is preparing the next question…'
+            : '面试官正在组织下一轮提问…'
+          : `正在生成第 ${nextTurnIndex}/${session.maxTurns} 轮追问…`,
       });
 
       let generated: { turn: InterviewTurnRecord; tokensUsed: number } | null = null;
@@ -835,7 +996,9 @@ export class InterviewService {
             onEvent?.({
               type: 'stage',
               stage: 'verifying_evidence',
-              message: '正在强校验追问引用的文件路径、符号与行号…',
+              message: isEn
+                ? 'Verifying referenced file paths and line numbers…'
+                : '正在强校验追问引用的文件路径、符号与行号…',
             });
           }
         } else {
@@ -855,7 +1018,9 @@ export class InterviewService {
             onEvent?.({
               type: 'stage',
               stage: 'verifying_evidence',
-              message: '正在强校验追问引用的文件路径、符号与行号…',
+              message: isEn
+                ? 'Verifying referenced file paths and line numbers…'
+                : '正在强校验追问引用的文件路径、符号与行号…',
             }),
           ...(onEvent
             ? {
@@ -873,7 +1038,11 @@ export class InterviewService {
       onEvent?.({
         type: 'stage',
         stage: 'generating_report',
-        message: '全部轮次已完成，正在汇总盲区诊断与简历 STAR 改写报告…',
+        message: isEn
+          ? 'All rounds complete. Compiling your diagnostic report…'
+          : isRealistic
+            ? '全部轮次已完成，正在汇总诊断报告与简历 STAR 改写…'
+            : '全部轮次已完成，正在汇总盲区诊断与简历 STAR 改写报告…',
       });
       const { report, tokensUsed } = await this.generateReportWithVerification(session);
       session.report = report;
@@ -973,12 +1142,14 @@ export class InterviewService {
       }
       options?.onVerifying?.();
       const { codeSnippet, codeSlice } = this.attachSlice(session, mockQ.evidence);
+      const reaction = extractInterviewerReaction(mockQ.question);
       return {
         turn: {
           ...mockQ,
           codeSnippet,
           codeSlice,
           isFollowUp: mode === 'follow_up',
+          ...(reaction ? { interviewerReaction: reaction } : {}),
         },
         tokensUsed: 0,
       };
@@ -1093,12 +1264,14 @@ export class InterviewService {
         }
 
         const { codeSnippet, codeSlice } = this.attachSlice(session, q.evidence);
+        const reaction = extractInterviewerReaction(q.question);
         return {
           turn: {
             ...q,
             codeSnippet,
             codeSlice,
             isFollowUp: mode === 'follow_up',
+            ...(reaction ? { interviewerReaction: reaction } : {}),
           },
           tokensUsed,
         };
@@ -1139,6 +1312,7 @@ export class InterviewService {
       60,
     );
     const { codeSnippet, codeSlice } = this.attachSlice(session, narrowedFallback);
+    const fallbackReaction = extractInterviewerReaction(fallbackQ.question);
     this.telemetry?.recordEvidenceFallback();
 
     return {
@@ -1148,6 +1322,7 @@ export class InterviewService {
         codeSnippet,
         codeSlice,
         isFollowUp: mode === 'follow_up',
+        ...(fallbackReaction ? { interviewerReaction: fallbackReaction } : {}),
       },
       tokensUsed,
     };

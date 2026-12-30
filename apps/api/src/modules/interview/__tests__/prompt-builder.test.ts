@@ -365,4 +365,72 @@ describe('prompt-builder', () => {
     expect(enMd).toContain('# CodeGrill Interview Diagnostic Report — acme/demo');
     expect(enMd).toContain('[High Risk] Missing drain timeout cap');
   });
+
+  it('injects Round-0 introPitch inside untrusted boundaries and enforces natural transitions in realistic mode', () => {
+    const realisticSession: InterviewSessionState = {
+      ...BASE_SESSION,
+      interviewMode: 'realistic',
+      introPitch: '我主要负责 startServer 的启动流程和优雅停机改造。',
+      turns: [],
+    };
+
+    const turn1Msgs = buildQuestionMessages(realisticSession, 1);
+    expect(turn1Msgs[0]?.content).toContain('开场衔接');
+    const turn1User = turn1Msgs[1]?.content ?? '';
+    const openIdx = turn1User.indexOf('<untrusted_repo_content>');
+    const closeIdx = turn1User.indexOf('</untrusted_repo_content>');
+    const pitchIdx = turn1User.indexOf('我主要负责 startServer 的启动流程和优雅停机改造');
+    expect(openIdx).toBeGreaterThan(-1);
+    expect(pitchIdx).toBeGreaterThan(openIdx);
+    expect(pitchIdx).toBeLessThan(closeIdx);
+
+    const turn2Stream = buildStreamingQuestionMessages(
+      {
+        ...realisticSession,
+        turns: [
+          {
+            turnIndex: 1,
+            question: '请讲一下启动流程',
+            intent: '生命周期',
+            evidence: { filePath: 'src/app.ts', symbolName: 'startServer', startLine: 1, endLine: 20 },
+            codeSnippet: 'export function startServer() {}',
+            isFollowUp: false,
+            userAnswer: '先加载配置再监听端口。',
+          },
+        ],
+      },
+      2,
+      { mode: 'follow_up' },
+    );
+    expect(turn2Stream[0]?.content).toContain('真实面试自然承接');
+    expect(turn2Stream[0]?.content).toContain('<<<CODEGRILL_META>>>');
+
+    const enRealisticMsgs = buildStreamingQuestionMessages(
+      {
+        ...BASE_SESSION,
+        companyStyle: 'faang_en',
+        interviewMode: 'realistic',
+        jdText: 'Senior backend role focusing on reliability and testability.',
+        focusNote: 'Graceful shutdown path',
+        introPitch: 'I owned the server bootstrap and graceful shutdown sequence.',
+        turns: [
+          {
+            turnIndex: 1,
+            question: 'Walk me through startServer.',
+            intent: 'Lifecycle',
+            evidence: { filePath: 'src/app.ts', symbolName: 'startServer', startLine: 1, endLine: 20 },
+            codeSnippet: 'export function startServer() {}',
+            isFollowUp: false,
+            userAnswer: 'We load env config then bind HTTP port.',
+          },
+        ],
+      },
+      2,
+      { mode: 'follow_up' },
+    );
+    expect(CJK_REGEX.test(enRealisticMsgs[0]?.content ?? '')).toBe(false);
+    expect(CJK_REGEX.test(enRealisticMsgs[1]?.content ?? '')).toBe(false);
+    expect(enRealisticMsgs[0]?.content).toContain('Natural conversational transition');
+    expect(enRealisticMsgs[0]?.content).toContain('<<<CODEGRILL_META>>>');
+  });
 });

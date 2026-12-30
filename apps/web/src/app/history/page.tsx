@@ -15,11 +15,10 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { HistorySkeleton } from '../../components/Skeletons';
+import { API_BASE_URL } from '../../lib/api-base';
 import { getClientHeaders } from '../../lib/client-id';
 import { formatApiError, formatNetworkError } from '../../lib/error-messages';
 import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../../lib/labels';
-
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
 export default function HistoryPage() {
   const [sessions, setSessions] = useState<InterviewSessionSummary[]>([]);

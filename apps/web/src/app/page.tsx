@@ -31,6 +31,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
+import { API_BASE_URL } from '../lib/api-base';
 import { getClientHeaders } from '../lib/client-id';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { clearActiveJob, loadActiveJob, saveActiveJob } from '../lib/job-storage';
@@ -134,8 +135,6 @@ const STAGE_LABELS: Record<InterviewJobStage, string> = {
   extracting_ast: '5. 分析关键函数与调用关系',
   generating_first_turn: '6. 生成第 1 轮面试题',
 };
-
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
 interface JobProgressItem {
   stage: InterviewJobStage;

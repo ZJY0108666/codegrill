@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 import type { SharedReportPayload } from '@codegrill/shared';
 import { SharedReportClient } from '../../../components/SharedReportClient';
+import { resolveServerApiBaseUrl } from '../../../lib/api-base';
 
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
+const API_BASE_URL = resolveServerApiBaseUrl();
 
 const DEFAULT_META: Metadata = {
   title: 'CodeGrill 面试诊断报告（只读分享）',

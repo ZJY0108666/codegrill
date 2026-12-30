@@ -4,11 +4,10 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { ApiErrorPayload, SharedReportPayload } from '@codegrill/shared';
 import { AlertCircle, ArrowRight, RotateCcw, ShieldCheck } from 'lucide-react';
+import { API_BASE_URL } from '../lib/api-base';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { DiagnosticReportView } from './DiagnosticReportView';
 import { ReportSkeleton } from './Skeletons';
-
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
 export function SharedReportClient({ shareId }: { shareId: string }) {
   const [payload, setPayload] = useState<SharedReportPayload | null>(null);

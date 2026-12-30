@@ -8,9 +8,8 @@ import { AlertCircle, ArrowLeft, RotateCcw } from 'lucide-react';
 import { DiagnosticReportView } from '../../../components/DiagnosticReportView';
 import { InterviewWorkspace } from '../../../components/InterviewWorkspace';
 import { WorkspaceSkeleton } from '../../../components/Skeletons';
+import { API_BASE_URL } from '../../../lib/api-base';
 import { formatApiError, formatNetworkError } from '../../../lib/error-messages';
-
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
 export default function SessionPage() {
   const params = useParams<{ id: string }>();

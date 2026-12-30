@@ -20,12 +20,15 @@ export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 export const LlmModeSchema = z.enum(['live', 'mock']);
 export type LlmMode = z.infer<typeof LlmModeSchema>;
 
+export const MAX_TURN_DURATION_SEC = 3_600;
+
 export const SubmitAnswerRequestSchema = z.object({
   answer: z
     .string()
     .trim()
     .min(5, '回答至少需要 5 个字符，请简要阐述你的实现思路或取舍。')
     .max(4_000, '单轮回答不能超过 4,000 个字符。'),
+  durationSec: z.number().int().min(0).max(MAX_TURN_DURATION_SEC).optional(),
 });
 export type SubmitAnswerRequest = z.infer<typeof SubmitAnswerRequestSchema>;
 
@@ -83,6 +86,7 @@ export const InterviewTurnRecordSchema = z.object({
   practiceAttempts: z.array(TurnPracticeAttemptSchema).optional(),
   challenge: CodeChallengeSchema.optional(),
   progressiveHints: TurnProgressiveHintsSchema.optional(),
+  durationSec: z.number().int().min(0).max(MAX_TURN_DURATION_SEC).optional(),
   answeredAt: z.string().optional(),
 });
 export type InterviewTurnRecord = z.infer<typeof InterviewTurnRecordSchema>;

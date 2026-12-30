@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   SubmitAnswerRequestSchema,
@@ -21,6 +21,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Code2,
   Flag,
   Flame,
@@ -32,6 +33,8 @@ import {
   RotateCcw,
   Send,
   SkipForward,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
@@ -64,6 +67,12 @@ import {
   mergeSpeechTranscript,
   UNSUPPORTED_SPEECH_GUIDE,
 } from '../lib/speech-input';
+import { cancelSpeech, isTtsSupported, speakText } from '../lib/speech-tts';
+import {
+  clampDurationSec,
+  formatTurnDuration,
+  isTurnOverSoftLimit,
+} from '../lib/turn-timer';
 
 interface BrowserSpeechRecognitionResultItem {
   transcript: string;
@@ -159,8 +168,13 @@ export function InterviewWorkspace({
   const [isRecording, setIsRecording] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [speechNotice, setSpeechNotice] = useState('');
+  const [turnDurationSec, setTurnDurationSec] = useState(0);
+  const [ttsSupported, setTtsSupported] = useState(false);
+  const [ttsEnabled, setTtsEnabled] = useState(false);
+  const [speakingTurnIndex, setSpeakingTurnIndex] = useState<number | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const answerModeRef = useRef<'free' | 'structured'>('free');
+  const ttsEnabledRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number>(session.currentTurn);
@@ -211,6 +225,15 @@ export function InterviewWorkspace({
     answerModeRef.current = answerMode;
   }, [answerMode]);
 
+  useEffect(() => {
+    ttsEnabledRef.current = ttsEnabled;
+  }, [ttsEnabled]);
+
+  const stopTts = useCallback(() => {
+    cancelSpeech();
+    setSpeakingTurnIndex(null);
+  }, []);
+
   const stopVoiceRecognition = (clearNotice = false) => {
     try {
       recognitionRef.current?.stop();
@@ -225,10 +248,42 @@ export function InterviewWorkspace({
     }
   };
 
+  const playTurnSpeech = useCallback(
+    (turnIndex: number, text: string, options?: { forcePlay?: boolean }) => {
+      if (!ttsSupported) return;
+      if (!options?.forcePlay && speakingTurnIndex === turnIndex) {
+        stopTts();
+        return;
+      }
+      if (recognitionRef.current) {
+        stopVoiceRecognition(false);
+      }
+      const started = speakText(text, {
+        companyStyle: session.companyStyle,
+        onStart: () => setSpeakingTurnIndex(turnIndex),
+        onEnd: () => setSpeakingTurnIndex((prev) => (prev === turnIndex ? null : prev)),
+        onError: () => setSpeakingTurnIndex((prev) => (prev === turnIndex ? null : prev)),
+      });
+      if (started) {
+        setSpeakingTurnIndex(turnIndex);
+      }
+    },
+    [session.companyStyle, speakingTurnIndex, stopTts, ttsSupported],
+  );
+
   useEffect(() => {
     const win = window as WindowWithSpeech;
     setSpeechSupported(Boolean(win.SpeechRecognition || win.webkitSpeechRecognition));
+    setTtsSupported(isTtsSupported());
+
+    const handleBeforeUnload = () => {
+      cancelSpeech();
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
     return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      cancelSpeech();
       try {
         recognitionRef.current?.stop();
       } catch {
@@ -239,6 +294,9 @@ export function InterviewWorkspace({
   }, []);
 
   const toggleVoiceInput = () => {
+    // Always cut off interviewer TTS before opening the mic so speech and playback never collide.
+    stopTts();
+
     if (!speechSupported) {
       setSpeechNotice((prev) =>
         prev === UNSUPPORTED_SPEECH_GUIDE ? '' : UNSUPPORTED_SPEECH_GUIDE,
@@ -322,6 +380,8 @@ export function InterviewWorkspace({
 
   useEffect(() => {
     stopVoiceRecognition(true);
+    stopTts();
+    setTurnDurationSec(0);
     setHintLevel(0);
     const saved = loadTurnDraft(session.id, session.currentTurn);
     if (saved) {
@@ -338,7 +398,17 @@ export function InterviewWorkspace({
       setShowPatchEditor(false);
     }
     setLoadedDraftKey(draftKey);
-  }, [draftKey, session.id, session.currentTurn]);
+  }, [draftKey, isIntroPending, session.currentTurn, session.id, stopTts]);
+
+  useEffect(() => {
+    if (isIntroPending || isStreaming || isFinishing) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setTurnDurationSec((prev) => clampDurationSec(prev + 1));
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [isFinishing, isIntroPending, isStreaming, session.currentTurn, session.id]);
 
   useEffect(() => {
     if (loadedDraftKey !== draftKey) return;
@@ -517,6 +587,21 @@ export function InterviewWorkspace({
     }
   };
 
+  const handleToggleTts = () => {
+    if (!ttsSupported) return;
+    if (ttsEnabled) {
+      setTtsEnabled(false);
+      ttsEnabledRef.current = false;
+      stopTts();
+      return;
+    }
+    setTtsEnabled(true);
+    ttsEnabledRef.current = true;
+    if (!isIntroPending && !isStreaming && activeTurn) {
+      playTurnSpeech(activeTurn.turnIndex, activeTurn.question, { forcePlay: true });
+    }
+  };
+
   const handleSubmitIntro = async (skip: boolean) => {
     if (isStreaming) return;
     const payload = SubmitIntroPitchRequestSchema.safeParse({
@@ -532,6 +617,7 @@ export function InterviewWorkspace({
       return;
     }
 
+    stopTts();
     if (isRecording) {
       stopVoiceRecognition(false);
     }
@@ -566,6 +652,7 @@ export function InterviewWorkspace({
 
       await consumeInterviewSseStream(response.body, (evt) => {
         if (evt.type === 'turn_ready') {
+          const nextTurn = evt.session.turns[evt.session.turns.length - 1];
           setIntroPitch('');
           setStageMessage('');
           setActiveStage(null);
@@ -574,6 +661,9 @@ export function InterviewWorkspace({
           setSelectedTurnIndex(evt.session.currentTurn);
           setMobileTab('chat');
           onSessionUpdate(evt.session);
+          if (ttsEnabledRef.current && nextTurn) {
+            playTurnSpeech(nextTurn.turnIndex, nextTurn.question, { forcePlay: true });
+          }
         }
       });
     } catch {
@@ -588,13 +678,15 @@ export function InterviewWorkspace({
     if (isStreaming || isIntroPending) return;
 
     const submittedTurnIndex = session.currentTurn;
+    const durationSec = clampDurationSec(turnDurationSec);
     const finalText = overrideAnswer ?? composedAnswer;
-    const parsed = SubmitAnswerRequestSchema.safeParse({ answer: finalText });
+    const parsed = SubmitAnswerRequestSchema.safeParse({ answer: finalText, durationSec });
     if (!parsed.success) {
       setErrorMessage(parsed.error.issues[0]?.message ?? '回答内容不合法。');
       return;
     }
 
+    stopTts();
     if (isRecording) {
       stopVoiceRecognition(false);
     }
@@ -640,6 +732,12 @@ export function InterviewWorkspace({
             setSelectedTurnIndex(evt.session.currentTurn);
           }
           onSessionUpdate(evt.session);
+          if (evt.type === 'turn_ready' && ttsEnabledRef.current) {
+            const nextTurn = evt.session.turns[evt.session.turns.length - 1];
+            if (nextTurn) {
+              playTurnSpeech(nextTurn.turnIndex, nextTurn.question, { forcePlay: true });
+            }
+          }
         }
       });
     } catch {
@@ -658,6 +756,7 @@ export function InterviewWorkspace({
 
   const handleFinishEarly = async () => {
     if (isStreaming || isFinishing || answeredCount < 1) return;
+    stopTts();
     if (isRecording) {
       stopVoiceRecognition(false);
     }
@@ -752,6 +851,64 @@ export function InterviewWorkspace({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {!isIntroPending && (
+            <span
+              title={
+                isEn
+                  ? 'Soft reference timer (gentle wrap-up hint after 03:00, never forces submit)'
+                  : '单轮参考计时器（满 3 分钟仅柔和提示收束，绝不强制交卷）'
+              }
+              className={`tabular-nums-text inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[11px] transition-colors duration-200 ${
+                isTurnOverSoftLimit(turnDurationSec)
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                  : 'border-white/[0.08] bg-white/[0.03] text-zinc-300'
+              }`}
+            >
+              <Clock className="h-3 w-3 shrink-0" />
+              <span>{formatTurnDuration(turnDurationSec)}</span>
+              {isTurnOverSoftLimit(turnDurationSec) && (
+                <span className="hidden font-sans text-[10px] sm:inline">
+                  {isEn ? '· Wrap up' : '· 建议收束'}
+                </span>
+              )}
+            </span>
+          )}
+          {ttsSupported && (
+            <button
+              type="button"
+              onClick={handleToggleTts}
+              aria-pressed={ttsEnabled}
+              title={
+                ttsEnabled
+                  ? isEn
+                    ? 'Mute interviewer voice playback'
+                    : '静音面试官语音播报'
+                  : isEn
+                    ? 'Enable interviewer voice playback'
+                    : '开启面试官语音播报'
+              }
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 active:scale-[0.98] ${
+                ttsEnabled
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/20'
+                  : 'border-white/[0.1] bg-white/[0.03] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-200'
+              }`}
+            >
+              {ttsEnabled ? (
+                <Volume2 className="h-3.5 w-3.5" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {ttsEnabled
+                  ? isEn
+                    ? 'Voice On'
+                    : '播报开'
+                  : isEn
+                    ? 'Voice Off'
+                    : '播报关'}
+              </span>
+            </button>
+          )}
           {answeredCount >= 1 && (
             <button
               type="button"
@@ -769,7 +926,10 @@ export function InterviewWorkspace({
           )}
           <button
             type="button"
-            onClick={onReset}
+            onClick={() => {
+              stopTts();
+              onReset();
+            }}
             className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 font-mono text-xs text-zinc-300 transition-colors duration-150 hover:bg-white/[0.07] hover:text-zinc-100 active:scale-[0.98]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -1066,17 +1226,54 @@ export function InterviewWorkspace({
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedTurnIndex(turn.turnIndex);
-                          setRightTab('evidence');
-                          setMobileTab('code');
-                        }}
-                        className="break-all rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-left text-sky-300 hover:border-sky-500/60"
-                      >
-                        {turn.evidence.filePath}:L{turn.evidence.startLine}-L{turn.evidence.endLine}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {ttsSupported && (
+                          <button
+                            type="button"
+                            onClick={() => playTurnSpeech(turn.turnIndex, turn.question)}
+                            title={
+                              speakingTurnIndex === turn.turnIndex
+                                ? isEn
+                                  ? 'Stop playback'
+                                  : '停止朗读'
+                                : isEn
+                                  ? 'Replay this question'
+                                  : '朗读 / 重播本题'
+                            }
+                            aria-label={
+                              speakingTurnIndex === turn.turnIndex
+                                ? isEn
+                                  ? 'Stop playback'
+                                  : '停止朗读'
+                                : isEn
+                                  ? 'Replay this question'
+                                  : '朗读本题'
+                            }
+                            className={`inline-flex h-6 w-6 items-center justify-center rounded border transition-colors duration-150 ${
+                              speakingTurnIndex === turn.turnIndex
+                                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                                : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:border-white/[0.18] hover:text-zinc-100'
+                            }`}
+                          >
+                            {speakingTurnIndex === turn.turnIndex ? (
+                              <VolumeX className="h-3 w-3" />
+                            ) : (
+                              <Volume2 className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedTurnIndex(turn.turnIndex);
+                            setRightTab('evidence');
+                            setMobileTab('code');
+                          }}
+                          className="break-all rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-left text-sky-300 hover:border-sky-500/60"
+                        >
+                          {turn.evidence.filePath}:L{turn.evidence.startLine}-L{turn.evidence.endLine}
+                        </button>
+                      </div>
                     </div>
                     <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
                       {turn.question}

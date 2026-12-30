@@ -99,6 +99,42 @@ describe('interview schemas', () => {
         answer: '我们通过 AbortController 取消过期请求避免竞态覆盖。',
       }).success,
     ).toBe(true);
+    expect(
+      SubmitAnswerRequestSchema.safeParse({
+        answer: '我们通过 AbortController 取消过期请求避免竞态覆盖。',
+        durationSec: 0,
+      }).success,
+    ).toBe(true);
+    expect(
+      SubmitAnswerRequestSchema.safeParse({
+        answer: '我们通过 AbortController 取消过期请求避免竞态覆盖。',
+        durationSec: 185,
+      }).success,
+    ).toBe(true);
+    expect(
+      SubmitAnswerRequestSchema.safeParse({
+        answer: '我们通过 AbortController 取消过期请求避免竞态覆盖。',
+        durationSec: 3600,
+      }).success,
+    ).toBe(true);
+    expect(
+      SubmitAnswerRequestSchema.safeParse({
+        answer: '我们通过 AbortController 取消过期请求避免竞态覆盖。',
+        durationSec: -1,
+      }).success,
+    ).toBe(false);
+    expect(
+      SubmitAnswerRequestSchema.safeParse({
+        answer: '我们通过 AbortController 取消过期请求避免竞态覆盖。',
+        durationSec: 3601,
+      }).success,
+    ).toBe(false);
+    expect(
+      SubmitAnswerRequestSchema.safeParse({
+        answer: '我们通过 AbortController 取消过期请求避免竞态覆盖。',
+        durationSec: 12.5,
+      }).success,
+    ).toBe(false);
   });
 
   it('applies Sprint 1 defaults for strictness, maxTurns, and focusNote', () => {

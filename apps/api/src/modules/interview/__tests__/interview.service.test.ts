@@ -1306,4 +1306,42 @@ describe('InterviewService', () => {
       }
     }
   });
+
+  it('validates and persists per-turn durationSec on answers', async () => {
+    const analyzer = createAnalyzerMock();
+    const store = new SessionStoreService();
+    const service = new InterviewService(analyzer, new LlmClientService(), store);
+
+    let session = await service.createSession({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+      targetRole: 'frontend',
+      maxTurns: 4,
+    });
+
+    session = await service.submitAnswer(session.id, {
+      answer: '第一轮我先通过 Map 缓存热数据并做了基本的并发去重。',
+      durationSec: 127,
+    });
+    expect(session.turns[0]?.durationSec).toBe(127);
+
+    session = await service.submitAnswerWithProgress(session.id, {
+      answer: '第二轮没带 durationSec，应该保持 undefined 以兼容旧客户端。',
+    });
+    expect(session.turns[1]?.durationSec).toBeUndefined();
+
+    await expect(
+      service.submitAnswer(session.id, {
+        answer: '测试负数耗时应该被拦截。',
+        durationSec: -3,
+      }),
+    ).rejects.toMatchObject({ httpStatus: 400 });
+
+    await expect(
+      service.submitAnswer(session.id, {
+        answer: '测试超过一小时耗时应该被拦截。',
+        durationSec: 3_601,
+      }),
+    ).rejects.toMatchObject({ httpStatus: 400 });
+  });
 });

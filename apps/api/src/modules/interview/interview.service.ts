@@ -916,6 +916,9 @@ export class InterviewService {
     const isEn = session.companyStyle === 'faang_en';
 
     activeTurn.userAnswer = parsed.data.answer;
+    if (typeof parsed.data.durationSec === 'number') {
+      activeTurn.durationSec = parsed.data.durationSec;
+    }
     activeTurn.answeredAt = new Date().toISOString();
 
     onEvent?.({

@@ -134,7 +134,7 @@ function FiveDimRadarChart({
   onSelectDim: (key: DimKey) => void;
   isEn?: boolean;
 }) {
-  const cx = 160;
+  const cx = isEn ? 230 : 160;
   const cy = 116;
   const maxR = 70;
   const labelR = 88;
@@ -163,10 +163,18 @@ function FiveDimRadarChart({
 
   return (
     <svg
-      viewBox="0 0 320 232"
-      className="radar-svg mx-auto w-full max-w-[340px]"
+      viewBox={isEn ? '0 0 460 236' : '0 0 320 232'}
+      className={
+        isEn
+          ? 'radar-svg mx-auto w-full max-w-[440px]'
+          : 'radar-svg mx-auto w-full max-w-[340px]'
+      }
       role="img"
-      aria-label="五维能力评分雷达图（点击切换维度详情）"
+      aria-label={
+        isEn
+          ? '5-dimension capability radar chart (click to inspect details)'
+          : '五维能力评分雷达图（点击切换维度详情）'
+      }
     >
       {RADAR_RINGS.map((ratio) => (
         <polygon

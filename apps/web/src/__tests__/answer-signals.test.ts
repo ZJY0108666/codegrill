@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeAnswerSignals,
   appendCodePatch,
+  appendRawCodePatch,
+  composeRawStructuredAnswer,
   composeStructuredAnswer,
 } from '../lib/answer-signals';
 
 describe('answer-signals', () => {
   it('detects code references, edge cases, and tradeoff/metric signals accurately', () => {
-    const empty = analyzeAnswerSignals('大概就是直接存起来', 'getCache');
+    const empty = analyzeAnswerSignals('大概就是直接存起来，使用 col1 和 url2 字段', 'getCache');
     expect(empty).toEqual({
       hasCodeRef: false,
       hasEdgeCase: false,
@@ -23,9 +25,13 @@ describe('answer-signals', () => {
       hasEdgeCase: true,
       hasTradeoffMetric: true,
     });
+
+    expect(analyzeAnswerSignals('There is a clear trade-off here.', 'foo').hasTradeoffMetric).toBe(
+      true,
+    );
   });
 
-  it('composes structured 3-part answers and optional code patches cleanly', () => {
+  it('composes structured 3-part answers and optional code patches without silent truncation', () => {
     const composed = composeStructuredAnswer(
       {
         core: '使用 Map 存储请求 Promise',
@@ -42,5 +48,14 @@ describe('answer-signals', () => {
 
     expect(appendCodePatch('思路说明', 'return true;')).toContain('【改写代码】');
     expect(appendCodePatch('纯文字回答', '   ')).toBe('纯文字回答');
+
+    const longRaw = appendRawCodePatch('a'.repeat(4_050), 'return 1;');
+    expect(longRaw.length).toBeGreaterThan(4_050);
+    const longStructured = composeRawStructuredAnswer({
+      core: 'b'.repeat(2_000),
+      edge: 'c'.repeat(2_100),
+      tradeoff: '',
+    });
+    expect(longStructured.length).toBeGreaterThan(4_000);
   });
 });

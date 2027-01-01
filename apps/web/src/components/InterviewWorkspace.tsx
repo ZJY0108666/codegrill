@@ -43,8 +43,8 @@ import { CodeEditor } from './CodeEditor';
 import { CodeEvidencePanel } from './CodeEvidencePanel';
 import {
   analyzeAnswerSignals,
-  appendCodePatch,
-  composeStructuredAnswer,
+  appendRawCodePatch,
+  composeRawStructuredAnswer,
 } from '../lib/answer-signals';
 import {
   buildDraftKey,
@@ -184,6 +184,10 @@ export function InterviewWorkspace({
   const [solvedTurns, setSolvedTurns] = useState<Record<number, boolean>>({});
   const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
   const [introPitch, setIntroPitch] = useState('');
+  const [confirmFinish, setConfirmFinish] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const autoSpokenTurnRef = useRef<number | null>(null);
+  const lastSubmissionRef = useRef<{ overrideAnswer?: string } | null>(null);
   const isEn = session.companyStyle === 'faang_en';
   const visibility = getWorkspaceVisibility(session.interviewMode);
   const isIntroPending = isRoundZeroPending(session);
@@ -380,9 +384,14 @@ export function InterviewWorkspace({
 
   useEffect(() => {
     stopVoiceRecognition(true);
-    stopTts();
+    if (autoSpokenTurnRef.current === session.currentTurn) {
+      autoSpokenTurnRef.current = null;
+    } else {
+      stopTts();
+    }
     setTurnDurationSec(0);
     setHintLevel(0);
+    setConfirmFinish(false);
     const saved = loadTurnDraft(session.id, session.currentTurn);
     if (saved) {
       setAnswerMode(saved.answerMode);
@@ -461,6 +470,12 @@ export function InterviewWorkspace({
     }
   }, [streamingText]);
 
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [session.turns.length, isStreaming]);
+
   const activeTurn = session.turns[session.turns.length - 1];
   const activeHints = activeTurn
     ? (hintsByTurn[activeTurn.turnIndex] ?? activeTurn.progressiveHints)
@@ -503,10 +518,12 @@ export function InterviewWorkspace({
       setHintLoading(false);
     }
   };
-  const composedAnswer =
+  const rawComposedAnswer =
     answerMode === 'structured'
-      ? composeStructuredAnswer(structuredFields, showPatchEditor ? codePatch : '')
-      : appendCodePatch(answer, showPatchEditor ? codePatch : '');
+      ? composeRawStructuredAnswer(structuredFields, showPatchEditor ? codePatch : '')
+      : appendRawCodePatch(answer, showPatchEditor ? codePatch : '');
+  const isOverAnswerLimit = rawComposedAnswer.length > 4_000;
+  const composedAnswer = rawComposedAnswer;
 
   const answerSignals = analyzeAnswerSignals(
     composedAnswer,
@@ -662,6 +679,7 @@ export function InterviewWorkspace({
           setMobileTab('chat');
           onSessionUpdate(evt.session);
           if (ttsEnabledRef.current && nextTurn) {
+            autoSpokenTurnRef.current = nextTurn.turnIndex;
             playTurnSpeech(nextTurn.turnIndex, nextTurn.question, { forcePlay: true });
           }
         }
@@ -680,6 +698,11 @@ export function InterviewWorkspace({
     const submittedTurnIndex = session.currentTurn;
     const durationSec = clampDurationSec(turnDurationSec);
     const finalText = overrideAnswer ?? composedAnswer;
+    lastSubmissionRef.current = { overrideAnswer };
+    if (finalText.trim().length > 4_000) {
+      setErrorMessage(`当前回答（含代码补丁）共 ${finalText.trim().length} 字，超出 4,000 字上限，请精简后再提交。`);
+      return;
+    }
     const parsed = SubmitAnswerRequestSchema.safeParse({ answer: finalText, durationSec });
     if (!parsed.success) {
       setErrorMessage(parsed.error.issues[0]?.message ?? '回答内容不合法。');
@@ -735,6 +758,7 @@ export function InterviewWorkspace({
           if (evt.type === 'turn_ready' && ttsEnabledRef.current) {
             const nextTurn = evt.session.turns[evt.session.turns.length - 1];
             if (nextTurn) {
+              autoSpokenTurnRef.current = nextTurn.turnIndex;
               playTurnSpeech(nextTurn.turnIndex, nextTurn.question, { forcePlay: true });
             }
           }
@@ -913,7 +937,10 @@ export function InterviewWorkspace({
             <button
               type="button"
               disabled={isStreaming || isFinishing}
-              onClick={() => void handleFinishEarly()}
+              onClick={() => {
+                setConfirmReset(false);
+                setConfirmFinish((prev) => !prev);
+              }}
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isFinishing ? (
@@ -927,8 +954,8 @@ export function InterviewWorkspace({
           <button
             type="button"
             onClick={() => {
-              stopTts();
-              onReset();
+              setConfirmFinish(false);
+              setConfirmReset((prev) => !prev);
             }}
             className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 font-mono text-xs text-zinc-300 transition-colors duration-150 hover:bg-white/[0.07] hover:text-zinc-100 active:scale-[0.98]"
           >
@@ -937,6 +964,69 @@ export function InterviewWorkspace({
           </button>
         </div>
       </div>
+
+      {confirmFinish && (
+        <div
+          role="alertdialog"
+          aria-label="确认提前交卷"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100"
+        >
+          <span>
+            确认提前交卷？将基于当前已作答的 {answeredCount} 轮内容生成诊断报告，未问轮次不会重复扣分。
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmFinish(false);
+                void handleFinishEarly();
+              }}
+              className="rounded-md bg-amber-400 px-3 py-1 text-[11px] font-medium text-zinc-950 transition-colors duration-150 hover:bg-amber-300"
+            >
+              确认交卷
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmFinish(false)}
+              className="rounded-md border border-white/[0.15] px-2.5 py-1 text-[11px] text-zinc-200 transition-colors duration-150 hover:bg-white/[0.08]"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {confirmReset && (
+        <div
+          role="alertdialog"
+          aria-label="确认返回首页"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.14] bg-[var(--bg-elevated)] px-4 py-2.5 text-xs text-zinc-200"
+        >
+          <span>
+            确认离开当前面试返回首页？（已输入草稿会自动保存在本机，可随时从历史记录继续）
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmReset(false);
+                stopTts();
+                onReset();
+              }}
+              className="rounded-md bg-zinc-100 px-3 py-1 text-[11px] font-medium text-zinc-950 transition-colors duration-150 hover:bg-white"
+            >
+              确认返回
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmReset(false)}
+              className="rounded-md border border-white/[0.12] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors duration-150 hover:bg-white/[0.08]"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
 
       {visibility.showScoreToast && scoreToast && (
         <div
@@ -1041,9 +1131,35 @@ export function InterviewWorkspace({
                   <li className="rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3 py-2.5">
                     <span className="font-mono text-[10px] text-zinc-500">02</span>
                     <p className="mt-1 leading-relaxed">
-                      {isEn
-                        ? 'Your ownership: Click a module on the right or name the key file/function you built.'
-                        : '个人负责模块：可直接点击右侧核心文件名，点明你最想被深挖的部分。'}
+                      {isEn ? (
+                        <>
+                          Your ownership:{' '}
+                          <span className="hidden lg:inline">
+                            Click a module on the right or name the key file/function you built.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setMobileTab('code')}
+                            className="underline decoration-white/30 underline-offset-2 lg:hidden"
+                          >
+                            Switch to Repo Overview to pick a core file.
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          个人负责模块：
+                          <span className="hidden lg:inline">
+                            可直接点击右侧核心文件名，点明你最想被深挖的部分。
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setMobileTab('code')}
+                            className="underline decoration-white/30 underline-offset-2 lg:hidden"
+                          >
+                            点击切换到「仓库概览」选择核心文件。
+                          </button>
+                        </>
+                      )}
                     </p>
                   </li>
                 </ul>
@@ -1514,8 +1630,9 @@ export function InterviewWorkspace({
 
           <form
             onSubmit={handleSubmit}
-            className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 sm:p-4 lg:max-h-[60%] lg:overflow-y-auto"
+            className="flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:max-h-[58%]"
           >
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5 pb-2 sm:p-4 sm:pb-2">
             {isFinishing && (
               <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 font-mono text-xs text-emerald-200">
                 <div className="flex items-center gap-2">
@@ -1693,32 +1810,50 @@ export function InterviewWorkspace({
               />
             ) : (
               <div className="mb-2 space-y-2">
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={structuredFields.core}
                   onChange={(e) =>
                     setStructuredFields((prev) => ({ ...prev, core: e.target.value }))
                   }
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSubmit();
+                    }
+                  }}
                   placeholder="① 核心实现：关键函数/状态流转（可点右侧行号引用）"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full resize-none rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2 text-xs leading-relaxed text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
                 />
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={structuredFields.edge}
                   onChange={(e) =>
                     setStructuredFields((prev) => ({ ...prev, edge: e.target.value }))
                   }
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSubmit();
+                    }
+                  }}
                   placeholder="② 边界与并发：超时、重试、锁、空值兜底"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full resize-none rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2 text-xs leading-relaxed text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
                 />
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={structuredFields.tradeoff}
                   onChange={(e) =>
                     setStructuredFields((prev) => ({ ...prev, tradeoff: e.target.value }))
                   }
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSubmit();
+                    }
+                  }}
                   placeholder="③ 取舍与量化：备选方案对比、复杂度/命中率/P95"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
+                  className="w-full resize-none rounded-xl border border-white/[0.08] bg-[var(--bg-elevated)]/90 px-3.5 py-2 text-xs leading-relaxed text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/60 focus:outline-none"
                 />
               </div>
             )}
@@ -1743,12 +1878,15 @@ export function InterviewWorkspace({
                   resetKey={`${session.id}:${session.currentTurn}:patch`}
                   onSubmitShortcut={() => void handleSubmit()}
                   placeholder="// 在此补全或改写关键代码行…"
-                  minHeight="132px"
-                  maxHeight="240px"
+                  minHeight="110px"
+                  maxHeight="180px"
                   ariaLabel="改写代码补丁编辑器"
                 />
               </div>
             )}
+            </div>
+
+            <div className="shrink-0 border-t border-white/[0.06] px-3.5 pb-3.5 pt-2.5 sm:px-4 sm:pb-4">
 
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
               <div className="flex flex-wrap items-center gap-2">
@@ -1836,12 +1974,23 @@ export function InterviewWorkspace({
               </div>
               <span
                 className={`tabular-nums-text ${
-                  composedAnswer.length > 3800 ? 'text-amber-300' : ''
+                  isOverAnswerLimit
+                    ? 'font-medium text-rose-400'
+                    : composedAnswer.length > 3800
+                      ? 'text-amber-300'
+                      : ''
                 }`}
               >
                 {composedAnswer.length} / 4000
+                {isOverAnswerLimit ? `（超出 ${composedAnswer.length - 4000} 字）` : ''}
               </span>
             </div>
+
+            {isOverAnswerLimit && (
+              <p role="alert" className="mb-2.5 text-[11px] text-rose-300">
+                当前回答（含代码补丁）超出 4,000 字上限，请精简 {composedAnswer.length - 4000} 字后再提交（不会静默截断你的内容）。
+              </p>
+            )}
 
             {errorMessage && (
               <div
@@ -1854,7 +2003,9 @@ export function InterviewWorkspace({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void handleSubmit()}
+                  onClick={() =>
+                    void handleSubmit(undefined, lastSubmissionRef.current?.overrideAnswer)
+                  }
                   disabled={isStreaming}
                   className="shrink-0 rounded-lg border border-rose-400/50 px-2.5 py-1 font-mono text-[11px] text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-50"
                 >
@@ -1865,7 +2016,7 @@ export function InterviewWorkspace({
 
             <button
               type="submit"
-              disabled={isStreaming}
+              disabled={isStreaming || isOverAnswerLimit}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-100 px-4 py-2.5 text-sm font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isStreaming ? (
@@ -1880,6 +2031,7 @@ export function InterviewWorkspace({
                 </>
               )}
             </button>
+            </div>
           </form>
           </>
           )}
@@ -1993,20 +2145,33 @@ export function InterviewWorkspace({
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {inspectedTurn &&
-              (rightTab === 'evidence' ? (
-                <CodeEvidencePanel
-                  fillHeight
-                  turn={inspectedTurn}
-                  indexedFile={inspectedFile}
-                  importHub={session.repoAnalysis.importHubs?.find(
-                    (h) => h.path === inspectedTurn.evidence.filePath,
-                  )}
-                  onCiteLine={handleCiteLine}
-                  onOpenPatchEditor={handleOpenPatchEditor}
-                />
-              ) : (
-                <div className="min-h-0 flex-1 overflow-y-auto">
+            {inspectedTurn && (
+              <>
+                <div
+                  className={
+                    rightTab === 'evidence'
+                      ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+                      : 'hidden'
+                  }
+                >
+                  <CodeEvidencePanel
+                    fillHeight
+                    turn={inspectedTurn}
+                    indexedFile={inspectedFile}
+                    importHub={session.repoAnalysis.importHubs?.find(
+                      (h) => h.path === inspectedTurn.evidence.filePath,
+                    )}
+                    onCiteLine={handleCiteLine}
+                    onOpenPatchEditor={handleOpenPatchEditor}
+                  />
+                </div>
+                <div
+                  className={
+                    rightTab === 'challenge'
+                      ? 'min-h-0 flex-1 overflow-y-auto'
+                      : 'hidden'
+                  }
+                >
                   <CodeChallengePanel
                     apiBaseUrl={apiBaseUrl}
                     sessionId={session.id}
@@ -2048,7 +2213,8 @@ export function InterviewWorkspace({
                     }}
                   />
                 </div>
-              ))}
+              </>
+            )}
           </div>
             </>
           )}

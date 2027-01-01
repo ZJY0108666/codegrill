@@ -130,7 +130,7 @@ export function buildWorkerSource(): string {
 
       var targetFn;
       try {
-        var factory = new Function('console', '"use strict";\\n' + code + '\\n;return typeof ' + fnName + ' === "function" ? ' + fnName + ' : undefined;');
+        var factory = new Function('console', '"use strict";\\n' + code + '\\nreturn typeof ' + fnName + ' === "function" ? ' + fnName + ' : undefined;');
         targetFn = factory(sandboxConsole);
       } catch (err) {
         self.postMessage({

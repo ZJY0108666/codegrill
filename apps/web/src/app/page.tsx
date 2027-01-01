@@ -152,7 +152,17 @@ interface StartOverride {
   interviewMode?: InterviewMode;
   maxTurns?: InterviewRounds;
   focusNote?: string;
+  enableIntroRound?: boolean;
   skipPat?: boolean;
+}
+
+function normalizeGitHubInputUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  if (/^(?:www\.)?github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(trimmed)) {
+    return `https://${trimmed.replace(/^www\./i, '')}`;
+  }
+  return trimmed;
 }
 
 function updateJobUrlParam(jobId: string | null): void {
@@ -180,6 +190,7 @@ export default function HomePage() {
   const [companyStyle, setCompanyStyle] = useState<CompanyStyle>('general');
   const [seniority, setSeniority] = useState<Seniority>('junior');
   const [interviewMode, setInterviewMode] = useState<InterviewMode>('practice');
+  const [enableIntroRound, setEnableIntroRound] = useState(true);
   const [showAdvancedPrefs, setShowAdvancedPrefs] = useState(false);
   const [maxTurns, setMaxTurns] = useState<InterviewRounds>(6);
   const [focusNote, setFocusNote] = useState('');
@@ -191,7 +202,9 @@ export default function HomePage() {
   const [lastAction, setLastAction] = useState<'interview' | 'analyze' | null>(null);
   const [jobProgress, setJobProgress] = useState<JobProgressItem[]>([]);
   const [resumedNotice, setResumedNotice] = useState(false);
+  const [resumedMetaMissing, setResumedMetaMissing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [errorRetryable, setErrorRetryable] = useState(true);
   const [result, setResult] = useState<RepoAnalysisResult | null>(null);
 
   const jobAbortRef = useRef<AbortController | null>(null);
@@ -233,11 +246,13 @@ export default function HomePage() {
         if (snapshotRes.status === 404) {
           clearActiveJobState();
           setResumedNotice(false);
+          setResumedMetaMissing(false);
           if (options?.fallbackToStartOnNotFound) {
             return 'not_found';
           }
           setStatus('error');
-          setErrorMessage('上次的仓库解析任务已过期或中断，请点击下方「重试」一键重新发起。');
+          setErrorRetryable(false);
+          setErrorMessage('上次的仓库解析任务已过期或中断，请重新填写并点击开始。');
           return 'not_found';
         }
 
@@ -264,7 +279,13 @@ export default function HomePage() {
           if (snapshot.status === 'failed') {
             clearActiveJobState();
             setResumedNotice(false);
+            setResumedMetaMissing(false);
             setStatus('error');
+            setErrorRetryable(
+              snapshot.error?.code === 'GITHUB_RATE_LIMITED' ||
+                snapshot.error?.code === 'INTERNAL_ERROR' ||
+                snapshot.error?.code === 'QUOTA_EXCEEDED',
+            );
             setErrorMessage(
               formatApiError(
                 snapshot.error
@@ -328,7 +349,13 @@ export default function HomePage() {
             } else if (evt.type === 'job_error') {
               clearActiveJobState();
               setResumedNotice(false);
+              setResumedMetaMissing(false);
               setStatus('error');
+              setErrorRetryable(
+                evt.code === 'GITHUB_RATE_LIMITED' ||
+                  evt.code === 'INTERNAL_ERROR' ||
+                  evt.code === 'QUOTA_EXCEEDED',
+              );
               setErrorMessage(
                 formatApiError(
                   { code: evt.code as ApiErrorPayload['code'], message: evt.message },
@@ -365,6 +392,7 @@ export default function HomePage() {
         }
 
         setStatus('error');
+        setErrorRetryable(true);
         setErrorMessage('解析进度连接意外中断，请点击「重试」恢复进度或重新发起。');
         return 'disconnected';
       }
@@ -378,7 +406,7 @@ export default function HomePage() {
     const pendingJobId = urlJobId || saved?.jobId || null;
 
     if (pendingJobId) {
-      if (saved) {
+      if (saved && saved.jobId === pendingJobId) {
         setRepoUrl(saved.repoUrl);
         setTargetRole(saved.targetRole);
         setStrictness(saved.strictness);
@@ -389,6 +417,9 @@ export default function HomePage() {
         setFocusNote(saved.focusNote);
         setJdText(saved.jdText);
         setShowFocusNote(Boolean(saved.focusNote.trim()));
+        setResumedMetaMissing(false);
+      } else {
+        setResumedMetaMissing(true);
       }
       setLastAction('interview');
       setStatus('loading-interview');
@@ -406,8 +437,12 @@ export default function HomePage() {
   }, [clearPendingTimer, subscribeToJob]);
 
   const validateInput = (override?: StartOverride) => {
+    const normalizedRepoUrl = normalizeGitHubInputUrl(override?.repoUrl ?? repoUrl);
+    if (!override?.repoUrl && normalizedRepoUrl !== repoUrl) {
+      setRepoUrl(normalizedRepoUrl);
+    }
     const parsed = CreateInterviewRequestSchema.safeParse({
-      repoUrl: override?.repoUrl ?? repoUrl,
+      repoUrl: normalizedRepoUrl,
       targetRole: override?.targetRole ?? targetRole,
       strictness: override?.strictness ?? strictness,
       companyStyle: override?.companyStyle ?? companyStyle,
@@ -416,10 +451,11 @@ export default function HomePage() {
       maxTurns: override?.maxTurns ?? maxTurns,
       focusNote: override?.focusNote ?? focusNote,
       jdText: override?.jdText ?? jdText,
-      enableIntroRound: true,
+      enableIntroRound: override?.enableIntroRound ?? enableIntroRound,
     });
     if (!parsed.success) {
       setStatus('error');
+      setErrorRetryable(false);
       setResult(null);
       setErrorMessage(parsed.error.issues[0]?.message ?? '输入校验未通过，请检查填写内容。');
       return null;
@@ -438,7 +474,9 @@ export default function HomePage() {
 
     setStatus('loading-interview');
     setResumedNotice(false);
+    setResumedMetaMissing(false);
     setErrorMessage('');
+    setErrorRetryable(true);
     setResult(null);
     setJobProgress([]);
 
@@ -457,6 +495,7 @@ export default function HomePage() {
       if (!createRes.ok) {
         const errBody = (await createRes.json().catch(() => null)) as ApiErrorPayload | null;
         setStatus('error');
+        setErrorRetryable(createRes.status >= 500 || createRes.status === 429);
         setErrorMessage(formatApiError(errBody, createRes.status, '创建面试任务'));
         return;
       }
@@ -484,6 +523,7 @@ export default function HomePage() {
       await subscribeToJob(jobId, { isResume: false, retryAttempt: 0 });
     } catch {
       setStatus('error');
+      setErrorRetryable(true);
       setErrorMessage(formatNetworkError('interview'));
     }
   };
@@ -494,6 +534,7 @@ export default function HomePage() {
     setStatus('idle');
     setJobProgress([]);
     setResumedNotice(false);
+    setResumedMetaMissing(false);
     setErrorMessage('');
   };
 
@@ -529,18 +570,17 @@ export default function HomePage() {
       if (!response.ok) {
         const errBody = (await response.json().catch(() => null)) as ApiErrorPayload | null;
         setStatus('error');
+        setErrorRetryable(response.status >= 500 || response.status === 429);
         setErrorMessage(formatApiError(errBody, response.status, '预览代码索引'));
         return;
       }
 
-      if (ephemeralPat) {
-        setGithubPat('');
-      }
       const analyzed = (await response.json()) as RepoAnalysisResult;
       setResult(analyzed);
       setStatus('success');
     } catch {
       setStatus('error');
+      setErrorRetryable(true);
       setErrorMessage(formatNetworkError('analyze'));
     }
   };
@@ -566,6 +606,7 @@ export default function HomePage() {
       interviewMode,
       maxTurns,
       focusNote,
+      enableIntroRound: false,
       skipPat: true,
     });
   };
@@ -597,12 +638,13 @@ export default function HomePage() {
             maxTurns,
             focusNote,
             jdText,
-            enableIntroRound: true,
+            enableIntroRound,
           });
           if (parsed.success) {
             void startInterview();
           } else {
             setStatus('error');
+            setErrorRetryable(false);
             setErrorMessage('上次的仓库解析任务已过期，请检查仓库链接与 JD 后重新发起。');
           }
         }
@@ -644,17 +686,19 @@ export default function HomePage() {
 
       <section className="mx-auto max-w-2xl">
         <div className="surface-card rounded-xl p-5 sm:p-6">
-          <form onSubmit={handleStartInterview}>
+          <form onSubmit={handleStartInterview} noValidate>
             <div className="mb-4">
               <label className="mb-1.5 block text-xs font-medium text-zinc-300" htmlFor="repoUrl">
                 GitHub 仓库链接
               </label>
               <input
                 id="repoUrl"
-                type="url"
+                type="text"
+                inputMode="url"
                 value={repoUrl}
                 onChange={(e) => setRepoUrl(e.target.value)}
-                placeholder="https://github.com/owner/repo 或 .../tree/main/packages/core"
+                onBlur={() => setRepoUrl((prev) => normalizeGitHubInputUrl(prev))}
+                placeholder="https://github.com/owner/repo 或 github.com/owner/repo"
                 className="w-full rounded-lg border border-white/[0.08] bg-[var(--bg-elevated)] px-3.5 py-2.5 font-mono text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors duration-150 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/20"
               />
               <div className="mt-2">
@@ -714,7 +758,7 @@ export default function HomePage() {
                       )}
                     </div>
                     <p className="text-[11px] leading-relaxed text-zinc-500">
-                      权限提示：仅勾选目标仓库 + <code className="text-zinc-300">Contents: Read-only</code>（建议 7 天过期）。令牌不会进入 URL、共享缓存、数据库或本地存储。
+                      权限提示：仅勾选目标仓库 + <code className="text-zinc-300">Contents: Read-only</code>（建议 7 天过期）。令牌不会进入 URL、共享缓存、数据库或本地存储；预览索引时暂存于页面内存，开始面试后立即销毁。
                     </p>
                   </div>
                 )}
@@ -934,6 +978,15 @@ export default function HomePage() {
                       </div>
                     </div>
                   </div>
+                  <label className="flex cursor-pointer items-center gap-2 border-t border-white/[0.06] pt-2 text-[11px] text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={enableIntroRound}
+                      onChange={(e) => setEnableIntroRound(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-white/20 bg-[var(--bg-surface)] accent-zinc-100"
+                    />
+                    <span>开启第 0 轮项目开场自述（选填暖场，示例「一键开面」默认直达第 1 问）</span>
+                  </label>
                 </div>
               )}
 
@@ -987,7 +1040,11 @@ export default function HomePage() {
                 <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
                   <span className="inline-flex items-center gap-2 text-zinc-200">
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-zinc-300" />
-                    {resumedNotice ? '已自动恢复上次未完成的解析进度' : '正在解析仓库并准备首轮问题…'}
+                    {resumedNotice
+                      ? resumedMetaMissing
+                        ? '正在跨标签恢复解析任务（完成后自动跳转）…'
+                        : '已自动恢复上次未完成的解析进度'
+                      : '正在解析仓库并准备首轮问题…'}
                   </span>
                   <button
                     type="button"
@@ -1039,15 +1096,17 @@ export default function HomePage() {
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
                   <p>{errorMessage}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleRetry}
-                  disabled={isLoading}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-red-400/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-100 transition-colors duration-150 hover:bg-red-500/20 disabled:opacity-50"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  重试
-                </button>
+                {errorRetryable && (
+                  <button
+                    type="button"
+                    onClick={handleRetry}
+                    disabled={isLoading}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-red-400/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-100 transition-colors duration-150 hover:bg-red-500/20 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    重试
+                  </button>
+                )}
               </div>
             )}
 

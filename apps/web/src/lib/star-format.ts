@@ -1,5 +1,5 @@
 export const STAR_PLACEHOLDER_REGEX =
-  /\[(?:填入[^\]]+|补充[^\]]+|具体[^\]]+|insert[^\]]+|fill[^\]]+)\]/gi;
+  /\[(?:填入[^\]]+|补充[^\]]+|具体[^\]]+|指标[^\]]*|insert[^\]]+|fill[^\]]+|x%|n\s*(?:ms|s|%|qps|次|倍)[^\]]*|metric[^\]]*)\]/gi;
 
 export type StarTextSegment =
   | { type: 'text'; value: string }
@@ -47,12 +47,22 @@ export function applyStarMetrics(text: string, values?: Record<number, string>):
 
 export function toPlainResumeText(markdown: string, values?: Record<number, string>): string {
   const withMetrics = applyStarMetrics(markdown, values);
-  return withMetrics
-    .replace(/^\s*(?:[-*•])\s+/, '')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const cleanedLines = withMetrics
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\s*(?:[-*•])\s+/, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .filter(Boolean);
+
+  if (cleanedLines.length <= 1) {
+    return cleanedLines[0] ?? '';
+  }
+  return cleanedLines.join('；').replace(/([。；！？.!?;])\s*；/g, '$1 ');
 }
 
 export function joinAllStarsPlainText(
@@ -62,4 +72,29 @@ export function joinAllStarsPlainText(
   return stars
     .map((star, idx) => `• ${toPlainResumeText(star.markdown, getValues?.(idx))}`)
     .join('\n');
+}
+
+export function applyMetricsToReportMarkdown(
+  reportMarkdown: string,
+  stars: Array<{ markdown: string; result?: string }>,
+  getValues: (idx: number) => Record<number, string> | undefined,
+): string {
+  let next = reportMarkdown;
+  stars.forEach((star, idx) => {
+    const vals = getValues(idx);
+    if (!vals || Object.values(vals).every((v) => !v.trim())) return;
+
+    const updatedMd = applyStarMetrics(star.markdown, vals);
+    if (updatedMd !== star.markdown && next.includes(star.markdown)) {
+      next = next.replace(star.markdown, updatedMd);
+    }
+
+    if (star.result) {
+      const updatedRes = applyStarMetrics(star.result, vals);
+      if (updatedRes !== star.result && next.includes(star.result)) {
+        next = next.replace(star.result, updatedRes);
+      }
+    }
+  });
+  return next;
 }

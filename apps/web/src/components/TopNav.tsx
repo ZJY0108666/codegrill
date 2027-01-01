@@ -48,49 +48,49 @@ export function TopNav() {
   const isHistory = pathname === '/history';
 
   return (
-    <header className="sticky top-0 z-30 h-14 w-full border-b border-[var(--border-subtle)] bg-[#0A0A0B]/85 backdrop-blur-md print:hidden">
-      <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+    <header className="sticky top-0 z-30 h-14 w-full overflow-x-clip border-b border-[var(--border-subtle)] bg-[#0A0A0B]/85 backdrop-blur-md print:hidden">
+      <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
         <Link
           href="/"
-          className="inline-flex shrink-0 items-center gap-2.5 text-zinc-100 transition-opacity duration-150 hover:opacity-80"
+          className="inline-flex shrink-0 items-center gap-2 text-zinc-100 transition-opacity duration-150 hover:opacity-80 sm:gap-2.5"
           aria-label="CodeGrill 首页"
         >
           <BrandMark />
-          <span className="text-sm font-semibold tracking-tight">CodeGrill</span>
+          <span className="text-[13px] font-semibold tracking-tight sm:text-sm">CodeGrill</span>
         </Link>
 
-        <nav className="flex items-center gap-1" aria-label="主导航">
+        <nav className="flex min-w-0 items-center gap-0.5 sm:gap-1" aria-label="主导航">
           <Link
             href="/"
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:px-3 ${
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors duration-150 sm:px-3 sm:text-xs ${
               isHome
                 ? 'bg-white/[0.08] text-zinc-100'
                 : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
             }`}
           >
-            <Play className="h-3 w-3 shrink-0" />
+            <Play className="hidden h-3 w-3 shrink-0 sm:inline-block" />
             开始面试
           </Link>
           <Link
             href="/demo"
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:px-3 ${
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors duration-150 sm:px-3 sm:text-xs ${
               isDemo
                 ? 'bg-white/[0.08] text-zinc-100'
                 : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
             }`}
           >
-            <FileText className="h-3 w-3 shrink-0" />
+            <FileText className="hidden h-3 w-3 shrink-0 sm:inline-block" />
             示例报告
           </Link>
           <Link
             href="/history"
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:px-3 ${
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors duration-150 sm:px-3 sm:text-xs ${
               isHistory
                 ? 'bg-white/[0.08] text-zinc-100'
                 : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
             }`}
           >
-            <History className="h-3 w-3 shrink-0" />
+            <History className="hidden h-3 w-3 shrink-0 sm:inline-block" />
             历史记录
           </Link>
         </nav>

@@ -47,6 +47,7 @@ import {
 } from '../lib/labels';
 import { formatTurnDuration } from '../lib/turn-timer';
 import {
+  applyMetricsToReportMarkdown,
   applyStarMetrics,
   joinAllStarsPlainText,
   splitStarSegments,
@@ -79,6 +80,7 @@ interface DiagnosticReportViewProps {
   onSessionUpdate?: (next: InterviewSessionState) => void;
   onReset?: () => void;
   readOnly?: boolean;
+  badgeLabel?: string;
 }
 
 type DimKey = keyof NonNullable<DiagnosticReport['dimensions']>;
@@ -257,6 +259,7 @@ export function DiagnosticReportView({
   onSessionUpdate,
   onReset,
   readOnly = false,
+  badgeLabel,
 }: DiagnosticReportViewProps) {
   const report = session.report;
   const lowestDim: DimKey = (() => {
@@ -288,13 +291,18 @@ export function DiagnosticReportView({
   })();
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [starLang, setStarLang] = useState<'zh' | 'en'>('zh');
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [starLang, setStarLang] = useState<'zh' | 'en'>(
+    session.companyStyle === 'faang_en' ? 'en' : 'zh',
+  );
+  const [expandedAttemptsTurn, setExpandedAttemptsTurn] = useState<Record<number, boolean>>({});
   const [starMetricValues, setStarMetricValues] = useState<Record<string, Record<number, string>>>(
     {},
   );
   const [editingPlaceholder, setEditingPlaceholder] = useState<{
     starKey: string;
     index: number;
+    scope: 'summary' | 'result';
   } | null>(null);
   const [openTurns, setOpenTurns] = useState<Record<number, boolean>>(() => {
     const initial: Record<number, boolean> = {};
@@ -395,12 +403,39 @@ export function DiagnosticReportView({
       : report.starRewrites;
 
   const copyText = async (text: string, id: string) => {
+    setCopyError(null);
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const helper = document.createElement('textarea');
+        helper.value = text;
+        helper.setAttribute('readonly', 'true');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(helper);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
       setCopiedId(id);
       setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
-    } catch {
+    } else {
       setCopiedId(null);
+      setCopyError('浏览器未允许自动复制，请手动选中文本复制或使用「下载 .md」。');
     }
   };
 
@@ -410,22 +445,40 @@ export function DiagnosticReportView({
     void copyText(shareUrl, 'share-url');
   };
 
+  const getMergedMarkdown = () => {
+    let md = session.reportMarkdown ?? '';
+    md = applyMetricsToReportMarkdown(md, report.starRewrites, (i) => starMetricValues[`zh-${i}`]);
+    if (report.englishStarRewrites?.length) {
+      md = applyMetricsToReportMarkdown(
+        md,
+        report.englishStarRewrites,
+        (i) => starMetricValues[`en-${i}`],
+      );
+    }
+    return md;
+  };
+
   const handleCopyResumeScript = () => {
     const lines: string[] = [
       `## ${session.owner}/${session.repo} 面试项目话术卡（CodeGrill）`,
       `- 综合自评：${report.overallScore}/100`,
       '',
-      '### 核心亮点 & STAR 表达',
-      ...report.starRewrites.map((s) => s.markdown),
+      starLang === 'en' ? '### Highlights & STAR Bullets (English)' : '### 核心亮点 & STAR 表达',
+      ...activeStars.map(
+        (s, idx) =>
+          `• ${toPlainResumeText(s.markdown, starMetricValues[`${starLang}-${idx}`])}`,
+      ),
       '',
       '### 高频必考追问预警',
-      ...report.blindSpots.slice(0, 3).map((b) => `- **${b.title}**（\`${b.evidence.filePath}\`）：${b.suggestion}`),
+      ...report.blindSpots
+        .slice(0, 3)
+        .map((b) => `- **${b.title}**（\`${b.evidence.filePath}\`）：${b.suggestion}`),
     ];
     void copyText(lines.join('\n'), 'resume-script');
   };
 
   const handleDownload = () => {
-    const markdown = session.reportMarkdown ?? '';
+    const markdown = getMergedMarkdown();
     const blob = new window.Blob([markdown], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -476,7 +529,13 @@ export function DiagnosticReportView({
           <p className="break-words font-mono text-xs text-zinc-400">
             {displayRoundsLabel} · {session.owner}/{session.repo}@
             {session.commitSha.slice(0, 7)}
-            {session.isPrivateRepo ? ' · 私有仓库 · 报告仅本地可见' : readOnly ? ' · 只读分享报告' : ''}
+            {session.isPrivateRepo
+              ? ' · 私有仓库 · 报告仅本地可见'
+              : badgeLabel
+                ? ` · ${badgeLabel}`
+                : readOnly
+                  ? ' · 只读分享报告'
+                  : ''}
           </p>
           {session.isPrivateRepo && (
             <span className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] text-amber-200 print:hidden">
@@ -506,7 +565,7 @@ export function DiagnosticReportView({
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 print:hidden">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 print:hidden">
           <button
             type="button"
             onClick={() => window.print()}
@@ -585,7 +644,7 @@ export function DiagnosticReportView({
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        void copyText(session.reportMarkdown ?? '', 'full-md');
+                        void copyText(getMergedMarkdown(), 'full-md');
                         setMoreMenuOpen(false);
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07]"
@@ -624,6 +683,14 @@ export function DiagnosticReportView({
                   )}
                 </div>
               )}
+            </div>
+          )}
+          {copyError && (
+            <div
+              role="alert"
+              className="mt-2 w-full rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"
+            >
+              {copyError}
             </div>
           )}
         </div>
@@ -1066,7 +1133,8 @@ export function DiagnosticReportView({
                       const filled = metricVals?.[seg.index]?.trim() ?? '';
                       const isEditing =
                         editingPlaceholder?.starKey === starKey &&
-                        editingPlaceholder.index === seg.index;
+                        editingPlaceholder.index === seg.index &&
+                        editingPlaceholder.scope === 'summary';
                       if (isEditing) {
                         return (
                           <input
@@ -1105,7 +1173,7 @@ export function DiagnosticReportView({
                           type="button"
                           title="点击原地替换为真实指标"
                           onClick={() =>
-                            setEditingPlaceholder({ starKey, index: seg.index })
+                            setEditingPlaceholder({ starKey, index: seg.index, scope: 'summary' })
                           }
                           className={`mx-0.5 inline rounded-md border px-1.5 py-0.5 font-mono text-[11px] transition-colors duration-150 ${
                             filled
@@ -1143,7 +1211,67 @@ export function DiagnosticReportView({
                     <dt className="font-mono text-zinc-500">
                       {starLang === 'zh' ? '结果 (R)' : 'Result'}
                     </dt>
-                    <dd className="mt-0.5 break-words leading-relaxed">{star.result}</dd>
+                    <dd className="mt-0.5 break-words leading-relaxed">
+                      {splitStarSegments(star.result).map((seg, segIdx) => {
+                        if (seg.type === 'text') {
+                          return <span key={`rtxt-${segIdx}`}>{seg.value}</span>;
+                        }
+                        const filled = metricVals?.[seg.index]?.trim() ?? '';
+                        const isEditing =
+                          editingPlaceholder?.starKey === starKey &&
+                          editingPlaceholder.index === seg.index &&
+                          editingPlaceholder.scope === 'result';
+                        if (isEditing) {
+                          return (
+                            <input
+                              key={`redit-${seg.index}`}
+                              type="text"
+                              autoFocus
+                              defaultValue={metricVals?.[seg.index] ?? ''}
+                              placeholder={seg.label}
+                              onBlur={(e) => {
+                                const nextVal = e.target.value;
+                                setStarMetricValues((prev) => ({
+                                  ...prev,
+                                  [starKey]: { ...(prev[starKey] ?? {}), [seg.index]: nextVal },
+                                }));
+                                setEditingPlaceholder(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  const nextVal = e.currentTarget.value;
+                                  setStarMetricValues((prev) => ({
+                                    ...prev,
+                                    [starKey]: { ...(prev[starKey] ?? {}), [seg.index]: nextVal },
+                                  }));
+                                  setEditingPlaceholder(null);
+                                } else if (e.key === 'Escape') {
+                                  setEditingPlaceholder(null);
+                                }
+                              }}
+                              className="mx-0.5 inline-block w-36 rounded border border-blue-400/60 bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[11px] text-zinc-100 focus:outline-none print:hidden"
+                            />
+                          );
+                        }
+                        return (
+                          <button
+                            key={`rph-${seg.index}`}
+                            type="button"
+                            title="点击原地替换为真实指标"
+                            onClick={() =>
+                              setEditingPlaceholder({ starKey, index: seg.index, scope: 'result' })
+                            }
+                            className={`mx-0.5 inline rounded-md border px-1.5 py-0.5 font-mono text-[11px] transition-colors duration-150 ${
+                              filled
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                                : 'border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                            }`}
+                          >
+                            {filled || seg.raw}
+                          </button>
+                        );
+                      })}
+                    </dd>
                   </div>
                 </dl>
               </div>
@@ -1156,7 +1284,7 @@ export function DiagnosticReportView({
               {printSecondaryStarLang === 'en' ? '简历 STAR 改写（English）' : '简历 STAR 改写（中文）'}
             </h4>
             <div className="grid gap-4">
-              {printSecondaryStars.map((star) => (
+              {printSecondaryStars.map((star, printIdx) => (
                 <div
                   key={`print-${printSecondaryStarLang}-${star.title}`}
                   className="surface-card report-card rounded-xl p-5"
@@ -1185,7 +1313,12 @@ export function DiagnosticReportView({
                       <dt className="font-mono text-zinc-500">
                         {printSecondaryStarLang === 'zh' ? '结果 (R)' : 'Result'}
                       </dt>
-                      <dd className="mt-0.5 break-words leading-relaxed">{star.result}</dd>
+                      <dd className="mt-0.5 break-words leading-relaxed">
+                        {applyStarMetrics(
+                          star.result,
+                          starMetricValues[`${printSecondaryStarLang}-${printIdx}`],
+                        )}
+                      </dd>
                     </div>
                   </dl>
                 </div>
@@ -1381,7 +1514,9 @@ export function DiagnosticReportView({
                       )}
 
                       {turn.practiceAttempts && turn.practiceAttempts.length > 0 && (() => {
-                        const latest = turn.practiceAttempts[turn.practiceAttempts.length - 1]!;
+                        const attempts = turn.practiceAttempts;
+                        const latest = attempts[attempts.length - 1]!;
+                        const showAll = Boolean(expandedAttemptsTurn[turn.turnIndex]);
                         const prevTotal = turn.evaluation?.rubric?.totalScore;
                         const nextTotal = latest.evaluation.rubric?.totalScore;
                         const delta =
@@ -1389,11 +1524,11 @@ export function DiagnosticReportView({
                             ? nextTotal - prevTotal
                             : undefined;
                         return (
-                          <div className="mt-2 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
-                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                          <div className="mt-2 space-y-2 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
                               <span className="inline-flex items-center gap-1.5 text-emerald-300">
                                 <TrendingUp className="h-3.5 w-3.5" />
-                                最新特训记录（共 {turn.practiceAttempts.length} 次）
+                                最新特训记录（共 {attempts.length} 次）
                               </span>
                               <span className="tabular-nums-text inline-flex items-center gap-1.5">
                                 {prevTotal !== undefined && nextTotal !== undefined && (
@@ -1414,7 +1549,7 @@ export function DiagnosticReportView({
                                 )}
                               </span>
                             </div>
-                            <p className="mb-2 text-[11px] text-slate-300">{latest.answer}</p>
+                            <p className="text-[11px] text-slate-300">{latest.answer}</p>
                             {latest.evaluation.rubric && (
                               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
                                 {[
@@ -1438,6 +1573,68 @@ export function DiagnosticReportView({
                                     </div>
                                   </div>
                                 ))}
+                              </div>
+                            )}
+                            {latest.evaluation.rubric?.scoreRationale && (
+                              <p className="text-[11px] leading-relaxed text-zinc-200">
+                                <span className="font-mono text-zinc-500">评分依据：</span>
+                                {latest.evaluation.rubric.scoreRationale}
+                              </p>
+                            )}
+                            {latest.evaluation.gapSummary && (
+                              <p className="text-[11px] leading-relaxed text-amber-200/90">
+                                <span className="font-mono text-amber-400">仍需补强：</span>
+                                {latest.evaluation.gapSummary}
+                              </p>
+                            )}
+                            {latest.evaluation.rubric?.missingPoints &&
+                              latest.evaluation.rubric.missingPoints.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {latest.evaluation.rubric.missingPoints.map((pt) => (
+                                    <span
+                                      key={pt}
+                                      className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200"
+                                    >
+                                      失分：{pt}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            {attempts.length > 1 && (
+                              <div className="border-t border-white/[0.08] pt-2 print:hidden">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedAttemptsTurn((prev) => ({
+                                      ...prev,
+                                      [turn.turnIndex]: !prev[turn.turnIndex],
+                                    }))
+                                  }
+                                  className="font-mono text-[10px] text-zinc-400 transition-colors hover:text-zinc-100"
+                                >
+                                  {showAll
+                                    ? '收起历史特训记录'
+                                    : `查看全部 ${attempts.length} 次特训得分演进`}
+                                </button>
+                                {showAll && (
+                                  <ul className="mt-2 space-y-1.5 font-mono text-[10px] text-zinc-300">
+                                    {attempts.map((att, attIdx) => (
+                                      <li
+                                        key={`${att.attemptedAt}-${attIdx}`}
+                                        className="rounded-md border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5"
+                                      >
+                                        <span className="text-zinc-400">#{attIdx + 1}</span>{' '}
+                                        <span className="text-emerald-300">
+                                          {att.evaluation.rubric?.totalScore ?? att.evaluation.depthScore * 20}
+                                          /100
+                                        </span>{' '}
+                                        <span className="font-sans text-zinc-400">
+                                          {att.evaluation.gapSummary}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
                               </div>
                             )}
                           </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ImportHub, IndexedFile, InterviewTurnRecord } from '@codegrill/shared';
 import {
   Check,
@@ -43,12 +43,14 @@ export function CodeEvidencePanel({
   const [expanded, setExpanded] = useState(false);
   const [clozeMode, setClozeMode] = useState(false);
   const [citedLine, setCitedLine] = useState<number | null>(null);
+  const codeScrollRef = useRef<HTMLDivElement | null>(null);
   const [tokenState, setTokenState] = useState<{
     key: string;
     lines: HighlightToken[][];
   } | null>(null);
 
   useEffect(() => {
+    setExpanded(false);
     setClozeMode(false);
     setCitedLine(null);
   }, [turn.turnIndex]);
@@ -57,6 +59,21 @@ export function CodeEvidencePanel({
   const fullLines = indexedFile?.fullContent ? indexedFile.fullContent.split(/\r?\n/) : null;
   const highlightStart = slice?.highlightStart ?? turn.evidence.startLine;
   const highlightEnd = slice?.highlightEnd ?? turn.evidence.endLine;
+
+  useEffect(() => {
+    if (!expanded) return;
+    const container = codeScrollRef.current;
+    if (!container) return;
+    const raf = window.requestAnimationFrame(() => {
+      const target = container.querySelector<HTMLElement>(`[data-line="${highlightStart}"]`);
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'center' });
+      } else if (target) {
+        container.scrollTop = Math.max(0, target.offsetTop - container.clientHeight / 2);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [expanded, highlightStart, turn.turnIndex]);
 
   const displayLines = useMemo(
     () =>
@@ -181,7 +198,9 @@ export function CodeEvidencePanel({
             [L{highlightStart}-L{highlightEnd}]
           </span>
         </p>
-        <p className="font-sans text-[11px] text-zinc-400">考察意图：{turn.intent}</p>
+        <p className="min-w-0 break-words font-sans text-[11px] text-zinc-400">
+          考察意图：{turn.intent}
+        </p>
         {importHub && (importHub.inDegree > 0 || importHub.outDegree > 0) && (
           <p className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-sans text-[10px] text-zinc-300">
             <Network className="h-3 w-3 text-zinc-400" />
@@ -250,6 +269,7 @@ export function CodeEvidencePanel({
         </div>
 
         <div
+          ref={codeScrollRef}
           className={`overflow-auto py-2 font-mono text-[12px] leading-[1.6] ${
             fillHeight ? 'max-h-[60dvh] lg:min-h-0 lg:max-h-none lg:flex-1' : 'max-h-[420px]'
           }`}
@@ -263,6 +283,7 @@ export function CodeEvidencePanel({
             return (
               <div
                 key={row.lineNumber}
+                data-line={row.lineNumber}
                 className={`flex px-2 ${
                   isMasked
                     ? 'border-l-2 border-amber-400 bg-amber-500/10 text-amber-200'

@@ -49,6 +49,8 @@ const TRADEOFF_METRIC_KEYWORDS = [
   '开销',
   '成本',
   'tradeoff',
+  'trade-off',
+  'trade off',
   'cache',
   'lru',
   'ttl',
@@ -58,7 +60,7 @@ const TRADEOFF_METRIC_KEYWORDS = [
 export function analyzeAnswerSignals(text: string, symbolName: string): AnswerSignals {
   const lower = text.toLowerCase();
   const baseSymbol = (symbolName.split('.').pop() ?? symbolName).toLowerCase();
-  const hasLineRef = /\[?l\d+/i.test(text);
+  const hasLineRef = /(?:\[L\d+\]|\bL\d{1,5}\b)/i.test(text);
   const hasSymbol = baseSymbol.length >= 2 && lower.includes(baseSymbol);
 
   return {
@@ -68,7 +70,7 @@ export function analyzeAnswerSignals(text: string, symbolName: string): AnswerSi
   };
 }
 
-export function composeStructuredAnswer(
+export function composeRawStructuredAnswer(
   fields: StructuredAnswerFields,
   codePatch?: string,
 ): string {
@@ -86,13 +88,24 @@ export function composeStructuredAnswer(
   if (patch) {
     parts.push(`【改写代码】\n\`\`\`\n${patch}\n\`\`\``);
   }
-  return parts.join('\n\n').slice(0, 4_000);
+  return parts.join('\n\n');
+}
+
+export function appendRawCodePatch(baseAnswer: string, codePatch?: string): string {
+  const base = baseAnswer.trim();
+  const patch = (codePatch ?? '').trim();
+  if (!patch) return base;
+  if (!base) return `【改写代码】\n\`\`\`\n${patch}\n\`\`\``;
+  return `${base}\n\n【改写代码】\n\`\`\`\n${patch}\n\`\`\``;
+}
+
+export function composeStructuredAnswer(
+  fields: StructuredAnswerFields,
+  codePatch?: string,
+): string {
+  return composeRawStructuredAnswer(fields, codePatch).slice(0, 4_000);
 }
 
 export function appendCodePatch(baseAnswer: string, codePatch?: string): string {
-  const base = baseAnswer.trim();
-  const patch = (codePatch ?? '').trim();
-  if (!patch) return base.slice(0, 4_000);
-  if (!base) return `【改写代码】\n\`\`\`\n${patch}\n\`\`\``.slice(0, 4_000);
-  return `${base}\n\n【改写代码】\n\`\`\`\n${patch}\n\`\`\``.slice(0, 4_000);
+  return appendRawCodePatch(baseAnswer, codePatch).slice(0, 4_000);
 }

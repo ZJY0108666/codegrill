@@ -127,14 +127,14 @@ export const DEMO_REPORT_SESSION: ReportViewData = {
         action: 'Implemented `dedupingInterval` coalescing and timestamp guards around `useSWRHandler` backed by a shared cache helper.',
         result: 'Eliminated duplicate in-flight fetches and stale UI flashes (fill in actual reduction: [insert real metric]).',
         markdown:
-          '- **Request Deduplication & Race Guards**: Built `dedupingInterval` coalescing and timestamp guards in `useSWRHandler` to prevent duplicate fetches and stale overwrites (`[insert real metric]`).',
+          '- **Request Deduplication & Race Guards**: Built `dedupingInterval` coalescing and timestamp guards in `useSWRHandler` to prevent duplicate fetches and stale overwrites ([insert real metric]).',
       },
       {
         title: 'Composable Middleware Pipeline for Data Fetching',
         situation: 'Cross-cutting concerns like auth refresh and telemetry were scattered across request call sites.',
         task: 'Design a low-friction extension layer preserving strict TypeScript inference.',
         action: 'Adopted the `withMiddleware` wrapper chain to decouple cross-cutting logic with clear error-propagation contracts.',
-        result: 'Enabled zero-invasive feature onboarding across data-fetching hooks (`[insert real metric]`).',
+        result: 'Enabled zero-invasive feature onboarding across data-fetching hooks ([insert real metric]).',
         markdown:
           '- **Composable Request Middleware**: Designed a `withMiddleware` chain preserving strict TypeScript inference to decouple auth and telemetry from core hooks.',
       },
@@ -208,7 +208,7 @@ export const DEMO_REPORT_SESSION: ReportViewData = {
     '',
     '## 职级对标与表达节奏点评',
     '',
-    '- **目标职级 / 风格**: `senior` / `bytedance`',
+    '- **目标职级 / 风格**: 3–5 年资深 / 字节 · 底层深挖',
     '- **综合录用参考**: **推荐录用**',
     '- **平均单轮耗时**: 159s（第 2 轮超过 3 分钟）',
     '- **深度走势**: 4 → 3 → 4 · 末轮回升',

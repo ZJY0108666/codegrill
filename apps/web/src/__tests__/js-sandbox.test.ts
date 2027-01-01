@@ -20,5 +20,6 @@ describe('js-sandbox helpers', () => {
     expect(src).toContain('self.onmessage');
     expect(src).toContain('new Function');
     expect(src).toContain('__CG_UNDEFINED__');
+    expect(src).not.toContain('\\n;return typeof ');
   });
 });

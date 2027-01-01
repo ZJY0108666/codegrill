@@ -18,7 +18,14 @@ import { HistorySkeleton } from '../../components/Skeletons';
 import { API_BASE_URL } from '../../lib/api-base';
 import { getClientHeaders } from '../../lib/client-id';
 import { formatApiError, formatNetworkError } from '../../lib/error-messages';
-import { LLM_MODE_LABELS, ROLE_LABELS, STRICTNESS_LABELS } from '../../lib/labels';
+import {
+  COMPANY_STYLE_LABELS,
+  INTERVIEW_MODE_LABELS,
+  LLM_MODE_LABELS,
+  ROLE_LABELS,
+  SENIORITY_LABELS,
+  STRICTNESS_LABELS,
+} from '../../lib/labels';
 
 export default function HistoryPage() {
   const [sessions, setSessions] = useState<InterviewSessionSummary[]>([]);
@@ -27,6 +34,7 @@ export default function HistoryPage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [storageFallback, setStorageFallback] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
 
@@ -76,6 +84,7 @@ export default function HistoryPage() {
 
   const handleDelete = async (id: string) => {
     if (deletingId) return;
+    setConfirmDeleteId(null);
     setDeletingId(id);
     setDeleteError('');
     try {
@@ -95,6 +104,12 @@ export default function HistoryPage() {
       setDeletingId(null);
     }
   };
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const timer = window.setTimeout(() => setConfirmDeleteId(null), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteId]);
 
   const filtered = useMemo(() => {
     const q = repoQuery.trim().toLowerCase();
@@ -185,14 +200,31 @@ export default function HistoryPage() {
 
       {status === 'ready' && filtered.length === 0 && (
         <div className="surface-card rounded-xl py-20 text-center">
-          <p className="text-sm text-zinc-400">暂无匹配的模拟面试记录</p>
-          <Link
-            href="/"
-            className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-5 py-2.5 text-xs font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.985]"
-          >
-            发起第一场模拟面试
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          {sessions.length > 0 && repoQuery.trim().length > 0 ? (
+            <>
+              <p className="text-sm text-zinc-400">
+                未找到包含「{repoQuery.trim()}」的面试记录
+              </p>
+              <button
+                type="button"
+                onClick={() => setRepoQuery('')}
+                className="mt-5 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-5 py-2.5 text-xs font-medium text-zinc-100 transition-colors duration-150 hover:bg-white/[0.08]"
+              >
+                清空搜索条件
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-zinc-400">暂无模拟面试记录</p>
+              <Link
+                href="/"
+                className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-5 py-2.5 text-xs font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.985]"
+              >
+                发起第一场模拟面试
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </>
+          )}
         </div>
       )}
 
@@ -230,8 +262,26 @@ export default function HistoryPage() {
                       <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-sans text-[11px] text-zinc-300">
                         {STRICTNESS_LABELS[item.strictness]}
                       </span>
+                      {item.companyStyle && item.companyStyle !== 'general' && (
+                        <span className="rounded-md border border-blue-400/30 bg-blue-500/10 px-2 py-0.5 font-sans text-[11px] text-blue-200">
+                          {COMPANY_STYLE_LABELS[item.companyStyle]}
+                        </span>
+                      )}
+                      {item.seniority && (
+                        <span className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-sans text-[11px] text-zinc-400">
+                          {SENIORITY_LABELS[item.seniority]}
+                        </span>
+                      )}
+                      {item.interviewMode === 'realistic' && (
+                        <span className="rounded-md border border-zinc-500/40 bg-zinc-500/10 px-2 py-0.5 font-sans text-[11px] text-zinc-200">
+                          {INTERVIEW_MODE_LABELS.realistic}
+                        </span>
+                      )}
                     </div>
-                    <p className="tabular-nums-text mt-1.5 font-mono text-xs text-zinc-500">
+                    <p
+                      suppressHydrationWarning
+                      className="tabular-nums-text mt-1.5 font-mono text-xs text-zinc-500"
+                    >
                       {new Date(item.createdAt).toLocaleString('zh-CN')} · 进度 {item.currentTurn}/
                       {item.maxTurns} 轮
                       {item.llmMode === 'mock' ? ` · ${LLM_MODE_LABELS.mock}` : ''}
@@ -267,20 +317,40 @@ export default function HistoryPage() {
                   </div>
                 </Link>
 
-                <button
-                  type="button"
-                  disabled={Boolean(deletingId)}
-                  onClick={() => void handleDelete(item.id)}
-                  title="删除该条记录"
-                  aria-label={`删除 ${item.owner}/${item.repo} 的面试记录`}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-500 transition-colors duration-150 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isDeleting ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Trash2 className="h-3.5 w-3.5" />
-                  )}
-                </button>
+                {confirmDeleteId === item.id ? (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={Boolean(deletingId)}
+                      onClick={() => void handleDelete(item.id)}
+                      className="rounded-md bg-red-500/90 px-2.5 py-1 text-[11px] font-medium text-white transition-colors duration-150 hover:bg-red-500 disabled:opacity-50"
+                    >
+                      确认删除
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="rounded-md border border-white/[0.12] px-2 py-1 text-[11px] text-zinc-300 transition-colors duration-150 hover:bg-white/[0.08]"
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={Boolean(deletingId)}
+                    onClick={() => setConfirmDeleteId(item.id)}
+                    title="删除该条记录"
+                    aria-label={`删除 ${item.owner}/${item.repo} 的面试记录`}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-500 transition-colors duration-150 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isDeleting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
               </div>
             );
           })}

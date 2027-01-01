@@ -19,6 +19,7 @@ export default function SessionPage() {
   const [session, setSession] = useState<InterviewSessionState | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState('');
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
@@ -28,11 +29,13 @@ export default function SessionPage() {
     async function load() {
       setStatus('loading');
       setErrorMessage('');
+      setErrorStatus(null);
       try {
         const response = await fetch(`${API_BASE_URL}/api/interviews/${encodeURIComponent(sessionId)}`);
         if (!response.ok) {
           const err = (await response.json().catch(() => null)) as ApiErrorPayload | null;
           if (!active) return;
+          setErrorStatus(response.status);
           setErrorMessage(formatApiError(err, response.status, '加载会话'));
           setStatus('error');
           return;
@@ -86,14 +89,16 @@ export default function SessionPage() {
             <span>{errorMessage}</span>
           </div>
           <div className="mt-4 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => setRetryTick((prev) => prev + 1)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.985]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              重试
-            </button>
+            {errorStatus !== 404 && errorStatus !== 403 && (
+              <button
+                type="button"
+                onClick={() => setRetryTick((prev) => prev + 1)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-950 transition-colors duration-150 hover:bg-white active:scale-[0.985]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                重试
+              </button>
+            )}
             <Link
               href="/"
               className="rounded-lg border border-white/[0.1] bg-white/[0.03] px-4 py-2 text-xs font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.07]"

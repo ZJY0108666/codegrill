@@ -99,29 +99,46 @@ export function CodeChallengePanel({
     rawChallenge && (rawChallenge.mode ?? 'sandbox') === expectedMode ? rawChallenge : null;
   const turnLangLabel = LANG_DISPLAY_NAMES[editorLang ?? fileLanguage ?? 'other'] ?? '源码';
 
-  const [code, setCode] = useState('');
+  const entryKey = challenge
+    ? `${sessionId}:${turn.turnIndex}:${challenge.mode ?? 'sandbox'}:${challenge.title}`
+    : `${sessionId}:${turn.turnIndex}:none`;
+
+  const [codeByKey, setCodeByKey] = useState<Record<string, string>>({});
+  const [runResultByKey, setRunResultByKey] = useState<Record<string, SandboxRunResult | null>>({});
+  const [reviewResultByKey, setReviewResultByKey] = useState<
+    Record<string, CodeChallengeReviewResult | null>
+  >({});
   const [isLoading, setIsLoading] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [isReviewing, setIsReviewing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [reviewError, setReviewError] = useState('');
-  const [runResult, setRunResult] = useState<SandboxRunResult | null>(null);
-  const [reviewResult, setReviewResult] = useState<CodeChallengeReviewResult | null>(null);
   const [showHint, setShowHint] = useState(false);
   const [showSolution, setShowSolution] = useState(false);
   const [openCaseIdx, setOpenCaseIdx] = useState<number | null>(null);
   const [feedbackTip, setFeedbackTip] = useState<string | null>(null);
 
+  const code = codeByKey[entryKey] ?? challenge?.starterCode ?? '';
+  const runResult = runResultByKey[entryKey] ?? null;
+  const reviewResult = reviewResultByKey[entryKey] ?? null;
+
+  const setCode = (next: string) => {
+    setCodeByKey((prev) => ({ ...prev, [entryKey]: next }));
+  };
+  const setRunResult = (next: SandboxRunResult | null) => {
+    setRunResultByKey((prev) => ({ ...prev, [entryKey]: next }));
+  };
+  const setReviewResult = (next: CodeChallengeReviewResult | null) => {
+    setReviewResultByKey((prev) => ({ ...prev, [entryKey]: next }));
+  };
+
   useEffect(() => {
-    setCode(challenge?.starterCode ?? '');
-    setRunResult(null);
-    setReviewResult(null);
     setLoadError('');
     setReviewError('');
     setShowHint(false);
     setShowSolution(false);
     setOpenCaseIdx(null);
-  }, [turn.turnIndex, challenge?.title, challenge?.starterCode]);
+  }, [entryKey]);
 
   const fetchChallenge = async (preferBank: boolean) => {
     if (isLoading) return;
@@ -142,9 +159,10 @@ export function CodeChallengePanel({
         return;
       }
       const loaded = (await res.json()) as CodeChallenge;
-      setCode(loaded.starterCode);
-      setRunResult(null);
-      setReviewResult(null);
+      const loadedKey = `${sessionId}:${turn.turnIndex}:${loaded.mode ?? 'sandbox'}:${loaded.title}`;
+      setCodeByKey((prev) => ({ ...prev, [loadedKey]: loaded.starterCode }));
+      setRunResultByKey((prev) => ({ ...prev, [loadedKey]: null }));
+      setReviewResultByKey((prev) => ({ ...prev, [loadedKey]: null }));
       onChallengeLoaded(turn.turnIndex, loaded);
     } catch {
       setLoadError('网络异常，无法加载代码实战题，请稍后重试。');

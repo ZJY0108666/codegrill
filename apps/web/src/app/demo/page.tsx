@@ -26,7 +26,7 @@ export default function DemoReportPage() {
         </Link>
       </div>
 
-      <DiagnosticReportView session={DEMO_REPORT_SESSION} readOnly />
+      <DiagnosticReportView session={DEMO_REPORT_SESSION} readOnly badgeLabel="示例诊断报告" />
     </main>
   );
 }

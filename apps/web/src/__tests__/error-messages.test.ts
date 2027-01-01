@@ -44,6 +44,18 @@ describe('error-messages helper', () => {
       ),
     ).toBe('GitHub 访问配额暂时受限，请稍等片刻后重试。');
 
+    const futureReset = new Date(Date.now() + 20 * 60_000);
+    const expectedHh = String(futureReset.getHours()).padStart(2, '0');
+    const expectedMm = String(futureReset.getMinutes()).padStart(2, '0');
+    expect(
+      formatApiError(
+        { code: ErrorCode.GITHUB_RATE_LIMITED, message: 'rate limit' },
+        429,
+        '解析仓库',
+        { resetAt: futureReset.toISOString() },
+      ),
+    ).toContain(`预计 ${expectedHh}:${expectedMm} 恢复`);
+
     expect(
       formatApiError({ code: ErrorCode.NOT_FOUND, message: '' }, 404, '加载会话'),
     ).toBe('未找到对应内容或会话已过期。');

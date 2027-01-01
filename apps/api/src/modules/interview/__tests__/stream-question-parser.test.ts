@@ -144,4 +144,17 @@ describe('TwoStageQuestionStreamParser', () => {
     expect(result.intent).toBe('并发去重');
     expect(result.evidence).toMatchObject({ filePath: 'src/cache.ts', symbolName: 'getCache' });
   });
+
+  it('trims trailing whitespace and blank lines immediately before the metadata delimiter', () => {
+    const emitted: string[] = [];
+    const parser = new TwoStageQuestionStreamParser((delta) => emitted.push(delta));
+    const full = `请解释 src/cache.ts 的 getCache 过期清理逻辑？   \n\n\t\n${QUESTION_META_DELIMITER}\n{"intent":"过期清理","evidence":{"filePath":"src/cache.ts","symbolName":"getCache","startLine":1,"endLine":20}}`;
+    for (const ch of full) {
+      parser.push(ch);
+    }
+    expect(emitted.join('')).toBe('请解释 src/cache.ts 的 getCache 过期清理逻辑？');
+    const result = parser.finish();
+    expect(result.protocol).toBe('two_stage');
+    expect(result.question).toBe('请解释 src/cache.ts 的 getCache 过期清理逻辑？');
+  });
 });

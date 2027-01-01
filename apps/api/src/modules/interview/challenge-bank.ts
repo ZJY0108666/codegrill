@@ -3,6 +3,7 @@ import type {
   CodeChallengeReviewResult,
   CodeReviewCheckItem,
   CodeReviewLineNote,
+  CompanyStyle,
   InterviewTurnRecord,
   ReviewCodeChallenge,
   ReviewTaskType,
@@ -635,24 +636,161 @@ const LANGUAGE_TEMPLATES: Record<
   },
 };
 
+const LANGUAGE_TEMPLATES_EN: Record<
+  NonJsLanguage,
+  {
+    displayName: string;
+    checklist: string[];
+    hint: string;
+    todoComment: string;
+    referenceSnippet: (symbolName: string, body: string) => string;
+  }
+> = {
+  python: {
+    displayName: 'Python',
+    checklist: [
+      'Add explicit None / empty-collection / invalid-input guards to prevent AttributeError or KeyError',
+      'Catch specific exception types with try/except instead of bare except swallowing signals',
+      'Keep signatures and return contracts explicit with type annotations and early returns',
+    ],
+    hint: 'Start with `if value is None` / `isinstance` guards and re-raise contextual errors using specific exception types.',
+    todoComment: 'TODO: add input/None guards, specific exception handling, and type annotations',
+    referenceSnippet: (symbolName, body) =>
+      [
+        `# Reference hardening (Python): guard boundaries and catch specific exceptions around ${symbolName}`,
+        'from typing import Any',
+        '',
+        `def guard_${symbolName.replace(/[^A-Za-z0-9_]/g, '_')}(payload: Any) -> Any:`,
+        '    if payload is None:',
+        '        raise ValueError("payload must not be None")',
+        '    try:',
+        '        return payload',
+        '    except (KeyError, TypeError, ValueError) as exc:',
+        '        raise RuntimeError(f"failed processing payload: {exc}") from exc',
+        '',
+        '# --- Original snippet ---',
+        body,
+      ].join('\n'),
+  },
+  go: {
+    displayName: 'Go',
+    checklist: [
+      'Explicitly validate nil pointers, empty slices, or zero values with early returns',
+      'Handle every error and wrap with fmt.Errorf("...: %w", err) to preserve error chains',
+      'Respect context.Context cancellation on I/O or concurrent paths and release resources with defer',
+    ],
+    hint: 'Check every `err != nil`, guard `ctx.Err()` and `nil`, and avoid panicking on recoverable paths.',
+    todoComment: 'TODO: add nil/boundary checks, %w error wrapping, and context cancellation guards',
+    referenceSnippet: (symbolName, body) =>
+      [
+        `// Reference hardening (Go): handle nil, error wrapping, and context cancellation around ${symbolName}`,
+        `// if ctx != nil && ctx.Err() != nil { return fmt.Errorf("${symbolName} canceled: %w", ctx.Err()) }`,
+        '// if input == nil { return errors.New("input must not be nil") }',
+        '// if err != nil { return fmt.Errorf("operation failed: %w", err) }',
+        '// defer cleanup()',
+        '',
+        '// --- Original snippet ---',
+        body,
+      ].join('\n'),
+  },
+  rust: {
+    displayName: 'Rust',
+    checklist: [
+      'Replace blind .unwrap() / .expect() on core paths with Result/Option and ? propagation',
+      'Handle boundary branches exhaustively with match / if let to avoid out-of-bounds panics',
+      'Prefer borrowing (&T / &str) over unnecessary clones and preserve contextual error info',
+    ],
+    hint: 'Swap `.unwrap()` for `ok_or_else(...)` or `?`, and guard collection lookups with `.get(...)`.',
+    todoComment: 'TODO: remove blind unwrap, propagate Result/Option with ?, and handle boundary branches',
+    referenceSnippet: (symbolName, body) =>
+      [
+        `// Reference hardening (Rust): avoid panics and propagate structured errors around ${symbolName}`,
+        "// fn handle(input: Option<&str>) -> Result<&str, &'static str> {",
+        '//     let val = input.ok_or("missing input")?;',
+        '//     if val.is_empty() { return Err("empty input"); }',
+        '//     Ok(val)',
+        '// }',
+        '',
+        '// --- Original snippet ---',
+        body,
+      ].join('\n'),
+  },
+  java: {
+    displayName: 'Java',
+    checklist: [
+      'Guard method entries with Objects.requireNonNull and empty-collection checks',
+      'Catch specific exceptions and preserve the original cause instead of swallowing errors',
+      'Use try-with-resources for external handles and protect shared mutable state',
+    ],
+    hint: 'Validate inputs early with `Objects.requireNonNull` and prefer `Optional` or explicit checks over implicit nulls.',
+    todoComment: 'TODO: add Objects.requireNonNull, specific exception handling, and try-with-resources',
+    referenceSnippet: (symbolName, body) =>
+      [
+        `// Reference hardening (Java): validate nulls and preserve exception chains around ${symbolName}`,
+        '// Objects.requireNonNull(input, "input must not be null");',
+        '// try (var resource = openResource()) {',
+        '//     return Optional.ofNullable(process(resource, input));',
+        '// } catch (IllegalArgumentException ex) {',
+        '//     throw new IllegalStateException("invalid input for ' + symbolName + '", ex);',
+        '// }',
+        '',
+        '// --- Original snippet ---',
+        body,
+      ].join('\n'),
+  },
+  other: {
+    displayName: 'Source',
+    checklist: [
+      'Add entry checks for null values, empty bounds, and invalid states',
+      'Handle errors explicitly instead of failing silently',
+      'Reduce deep nesting and clarify state-transition invariants',
+    ],
+    hint: 'Harden this snippet across four angles: entry guards, error propagation, cleanup, and complexity.',
+    todoComment: 'TODO: add entry boundary checks, error handling, and concise invariant comments',
+    referenceSnippet: (symbolName, body) =>
+      [
+        `// Reference hardening: validate boundaries, handle errors, and flatten nesting around ${symbolName}`,
+        body,
+      ].join('\n'),
+  },
+};
+
 export function buildNativeReviewChallenge(
   language: NonJsLanguage,
   turn: InterviewTurnRecord,
+  companyStyle?: CompanyStyle,
 ): ReviewCodeChallenge {
-  const tpl = LANGUAGE_TEMPLATES[language];
+  const isEn = companyStyle === 'faang_en';
+  const tpl = isEn ? LANGUAGE_TEMPLATES_EN[language] : LANGUAGE_TEMPLATES[language];
   const prefix = commentPrefixFor(language);
   const taskType = pickTaskType(turn.intent);
   const sourceWindow = extractSourceWindow(turn, 32) || `${prefix} ${turn.evidence.filePath} :: ${turn.evidence.symbolName}`;
-  const taskLabel =
-    taskType === 'bug_fix' ? 'Bug 修复' : taskType === 'refactor' ? '核心重构' : '边界加固';
+  const taskLabel = isEn
+    ? taskType === 'bug_fix'
+      ? 'Bug Fix'
+      : taskType === 'refactor'
+        ? 'Refactor'
+        : 'Edge Hardening'
+    : taskType === 'bug_fix'
+      ? 'Bug 修复'
+      : taskType === 'refactor'
+        ? '核心重构'
+        : '边界加固';
 
   const starterCode = [
-    `${prefix} ${tpl.displayName} 实战（${taskLabel}）：${turn.evidence.filePath} :: ${turn.evidence.symbolName}`,
+    isEn
+      ? `${prefix} ${tpl.displayName} Practice (${taskLabel}): ${turn.evidence.filePath} :: ${turn.evidence.symbolName}`
+      : `${prefix} ${tpl.displayName} 实战（${taskLabel}）：${turn.evidence.filePath} :: ${turn.evidence.symbolName}`,
     `${prefix} ${tpl.todoComment}`,
     sourceWindow,
   ]
     .join('\n')
     .slice(0, 3_900);
+
+  const focusText =
+    isEn && /[\u4e00-\u9fa5]/.test(turn.intent)
+      ? 'boundary handling and resilience'
+      : turn.intent;
 
   return {
     mode: 'review',
@@ -660,8 +798,13 @@ export function buildNativeReviewChallenge(
     taskType,
     filePath: turn.evidence.filePath,
     symbolName: turn.evidence.symbolName,
-    title: `${tpl.displayName} ${taskLabel}：${turn.evidence.symbolName}`.slice(0, 80),
-    description: `基于当前真实源码 ${turn.evidence.filePath}（[L${turn.evidence.startLine}-L${turn.evidence.endLine}]），围绕「${turn.intent}」完成 ${tpl.displayName} 代码${taskLabel}。全程纯静态 AI 逐行 Review，不执行外部仓库代码。`,
+    title: (isEn
+      ? `${tpl.displayName} ${taskLabel}: ${turn.evidence.symbolName}`
+      : `${tpl.displayName} ${taskLabel}：${turn.evidence.symbolName}`
+    ).slice(0, 80),
+    description: isEn
+      ? `Based on ${turn.evidence.filePath} ([L${turn.evidence.startLine}-L${turn.evidence.endLine}]), complete a ${tpl.displayName} ${taskLabel.toLowerCase()} exercise focused on "${focusText}". Reviewed statically by AI without executing repository code.`
+      : `基于当前真实源码 ${turn.evidence.filePath}（[L${turn.evidence.startLine}-L${turn.evidence.endLine}]），围绕「${turn.intent}」完成 ${tpl.displayName} 代码${taskLabel}。全程纯静态 AI 逐行 Review，不执行外部仓库代码。`,
     starterCode,
     referenceSolution: tpl.referenceSnippet(turn.evidence.symbolName, sourceWindow).slice(0, 3_900),
     checklist: tpl.checklist,
@@ -694,7 +837,10 @@ function edgePatternFor(language: NonJsLanguage): RegExp {
   }
 }
 
-function idiomPatternFor(language: NonJsLanguage): {
+function idiomPatternFor(
+  language: NonJsLanguage,
+  isEn = false,
+): {
   positive: RegExp;
   anti?: RegExp;
   antiNote?: string;
@@ -704,25 +850,33 @@ function idiomPatternFor(language: NonJsLanguage): {
       return {
         positive: /->\s*[A-Za-z_]|:\s*(?:str|int|float|bool|Any|None|dict|list|Optional)|\bwith\s+|\bfrom\s+\w+\s+import\b|\breturn\b/i,
         anti: /\bexcept\s*:/,
-        antiNote: '避免裸 except:，建议显式指定预期异常类型。',
+        antiNote: isEn
+          ? 'Avoid bare except:; catch specific expected exception types explicitly.'
+          : '避免裸 except:，建议显式指定预期异常类型。',
       };
     case 'go':
       return {
         positive: /%w|\bdefer\b|\bcontext\.|\breturn\b.*err/i,
         anti: /\bpanic\s*\(/,
-        antiNote: '业务路径尽量避免 panic()，优先通过 error 返回值向上传播。',
+        antiNote: isEn
+          ? 'Avoid panic() on request/business paths; return wrapped errors instead.'
+          : '业务路径尽量避免 panic()，优先通过 error 返回值向上传播。',
       };
     case 'rust':
       return {
         positive: /\bok_or|\bmap_err|\bmatch\b|\bif\s+let\b|\?/,
         anti: /\.unwrap\s*\(/,
-        antiNote: '核心路径存在 .unwrap()，建议改为 ? 或 match / ok_or_else 处理错误。',
+        antiNote: isEn
+          ? 'Avoid .unwrap() on core paths; prefer ?, match, or ok_or_else.'
+          : '核心路径存在 .unwrap()，建议改为 ? 或 match / ok_or_else 处理错误。',
       };
     case 'java':
       return {
         positive: /try\s*\(|\bOptional\b|\bfinal\b|Objects\.requireNonNull/,
         anti: /catch\s*\(\s*Exception\s+\w+\s*\)\s*\{\s*\}/,
-        antiNote: '避免空 catch(Exception) 吞掉异常，至少记录上下文或重新包装抛出。',
+        antiNote: isEn
+          ? 'Avoid empty catch(Exception) blocks; log context or rethrow with cause.'
+          : '避免空 catch(Exception) 吞掉异常，至少记录上下文或重新包装抛出。',
       };
     default:
       return {
@@ -734,7 +888,11 @@ function idiomPatternFor(language: NonJsLanguage): {
 export function buildHeuristicCodeReview(
   challenge: ReviewCodeChallenge,
   submittedCode: string,
+  companyStyle?: CompanyStyle,
 ): CodeChallengeReviewResult {
+  const isEn = companyStyle === 'faang_en';
+  const langName = (isEn ? LANGUAGE_TEMPLATES_EN : LANGUAGE_TEMPLATES)[challenge.language]
+    .displayName;
   const starterClean = stripCommentLines(challenge.starterCode, challenge.language);
   const submittedClean = stripCommentLines(submittedCode, challenge.language);
   const hasSubstantiveEdit = submittedClean !== starterClean && submittedClean.length >= 10;
@@ -744,7 +902,7 @@ export function buildHeuristicCodeReview(
   const hasRemainingTodo = todoLineIdx !== -1;
 
   const edgePassed = edgePatternFor(challenge.language).test(submittedClean);
-  const idiomCfg = idiomPatternFor(challenge.language);
+  const idiomCfg = idiomPatternFor(challenge.language, isEn);
   const hasAntiPattern = Boolean(idiomCfg.anti && idiomCfg.anti.test(submittedClean));
   const idiomaticPassed = hasSubstantiveEdit && idiomCfg.positive.test(submittedClean) && !hasAntiPattern;
   const correctnessPassed = hasSubstantiveEdit && !hasRemainingTodo;
@@ -754,7 +912,9 @@ export function buildHeuristicCodeReview(
     lineNotes.push({
       line: todoLineIdx + 1,
       severity: 'issue',
-      comment: '此处仍保留 TODO 占位注释，请替换为具体实现或清理已完成标记。',
+      comment: isEn
+        ? 'TODO placeholder comment remains; replace it with real logic or remove once done.'
+        : '此处仍保留 TODO 占位注释，请替换为具体实现或清理已完成标记。',
     });
   }
   if (hasAntiPattern && idiomCfg.anti && idiomCfg.antiNote) {
@@ -771,45 +931,63 @@ export function buildHeuristicCodeReview(
       lineNotes.push({
         line: edgeIdx + 1,
         severity: 'praise',
-        comment: '此处体现了明确的边界/错误处理意识，符合工程健壮性要求。',
+        comment: isEn
+          ? 'Explicit boundary/error guard detected here—good defensive engineering habit.'
+          : '此处体现了明确的边界/错误处理意识，符合工程健壮性要求。',
       });
     }
   }
   if (!hasSubstantiveEdit) {
     lineNotes.push({
       severity: 'suggestion',
-      comment: '尚未检测到对非注释核心代码的实质修改，建议先针对 checklist 完成一处具体加固。',
+      comment: isEn
+        ? 'No substantive non-comment code change detected yet; start with one concrete hardening item from the checklist.'
+        : '尚未检测到对非注释核心代码的实质修改，建议先针对 checklist 完成一处具体加固。',
     });
   }
 
   const checks: CodeReviewCheckItem[] = [
     {
       dimension: 'correctness',
-      label: '正确性',
+      label: isEn ? 'Correctness' : '正确性',
       passed: correctnessPassed,
-      detail: correctnessPassed
-        ? '已基于真实源码完成实质改动并清理 TODO 占位，逻辑主体完整。'
-        : hasRemainingTodo
-          ? '仍保留未处理的 TODO 标记，请补全具体实现逻辑。'
-          : '代码与初始模板基本一致，尚未完成实质修改。',
+      detail: isEn
+        ? correctnessPassed
+          ? 'Substantive edits made against the real snippet with TODO markers cleared.'
+          : hasRemainingTodo
+            ? 'Unresolved TODO marker remains; implement the missing behavior.'
+            : 'Code closely matches the starter template without substantive edits yet.'
+        : correctnessPassed
+          ? '已基于真实源码完成实质改动并清理 TODO 占位，逻辑主体完整。'
+          : hasRemainingTodo
+            ? '仍保留未处理的 TODO 标记，请补全具体实现逻辑。'
+            : '代码与初始模板基本一致，尚未完成实质修改。',
     },
     {
       dimension: 'edge_cases',
-      label: '边界处理',
+      label: isEn ? 'Edge Cases' : '边界处理',
       passed: edgePassed,
-      detail: edgePassed
-        ? `已包含 ${LANGUAGE_TEMPLATES[challenge.language].displayName} 常见的空值/错误/边界守卫分支。`
-        : `未检测到明显的 ${LANGUAGE_TEMPLATES[challenge.language].displayName} 空值、错误返回或异常边界校验。`,
+      detail: isEn
+        ? edgePassed
+          ? `Detected standard ${langName} null/error/boundary guard clauses.`
+          : `No clear ${langName} null, error-return, or exception boundary guards detected.`
+        : edgePassed
+          ? `已包含 ${langName} 常见的空值/错误/边界守卫分支。`
+          : `未检测到明显的 ${langName} 空值、错误返回或异常边界校验。`,
     },
     {
       dimension: 'idiomatic_perf',
-      label: '惯用法与性能',
+      label: isEn ? 'Idioms & Perf' : '惯用法与性能',
       passed: idiomaticPassed,
       detail: hasAntiPattern && idiomCfg.antiNote
         ? idiomCfg.antiNote
-        : idiomaticPassed
-          ? `代码符合 ${LANGUAGE_TEMPLATES[challenge.language].displayName} 常见惯用法，结构清晰。`
-          : `建议补充 ${LANGUAGE_TEMPLATES[challenge.language].displayName} 惯用表达（如类型约束、显式错误链或资源释放）。`,
+        : isEn
+          ? idiomaticPassed
+            ? `Follows common ${langName} idioms with clear control flow.`
+            : `Consider adding idiomatic ${langName} constructs (type hints, explicit error chains, or resource cleanup).`
+          : idiomaticPassed
+            ? `代码符合 ${langName} 常见惯用法，结构清晰。`
+            : `建议补充 ${langName} 惯用表达（如类型约束、显式错误链或资源释放）。`,
     },
   ];
 
@@ -826,24 +1004,43 @@ export function buildHeuristicCodeReview(
 
   const improvements: string[] = [];
   if (!correctnessPassed) {
-    improvements.push('完成所有 TODO 项并确保核心逻辑有明确的输入/输出与错误返回。');
+    improvements.push(
+      isEn
+        ? 'Resolve every TODO marker with explicit input/output and error paths.'
+        : '完成所有 TODO 项并确保核心逻辑有明确的输入/输出与错误返回。',
+    );
   }
   if (!edgePassed) {
-    improvements.push(`对照验收清单补齐 ${challenge.checklist[0] ?? '入口边界与异常处理'}。`);
+    improvements.push(
+      isEn
+        ? `Address checklist item: ${challenge.checklist[0] ?? 'entry boundary and exception guards'}.`
+        : `对照验收清单补齐 ${challenge.checklist[0] ?? '入口边界与异常处理'}。`,
+    );
   }
   if (!idiomaticPassed) {
     improvements.push(
       hasAntiPattern && idiomCfg.antiNote
         ? idiomCfg.antiNote
-        : `优化 ${LANGUAGE_TEMPLATES[challenge.language].displayName} 惯用法，补充可观测或可测试边界。`,
+        : isEn
+          ? `Strengthen ${langName} idioms with clearer observability or testability seams.`
+          : `优化 ${langName} 惯用法，补充可观测或可测试边界。`,
     );
   }
   if (improvements.length === 0) {
-    improvements.push('可进一步补充针对极端输入、超时取消与并发竞态的单元测试用例。');
+    improvements.push(
+      isEn
+        ? 'Add unit tests covering extreme inputs, cancellation/timeouts, and concurrent races.'
+        : '可进一步补充针对极端输入、超时取消与并发竞态的单元测试用例。',
+    );
   }
 
-  const summary =
-    verdict === 'pass'
+  const summary = isEn
+    ? verdict === 'pass'
+      ? `Pass (${passedCount}/3 checks): solid boundary hardening around ${challenge.symbolName}; ready to cite in your answer.`
+      : verdict === 'partial'
+        ? `Partial (${passedCount}/3 checks): right direction—close the remaining check to reach a top score.`
+        : `Needs work (${passedCount}/3 checks): complete the core edit and boundary guards, then resubmit for review.`
+    : verdict === 'pass'
       ? `整体通过（${passedCount}/3 项达标）：已完成针对 ${challenge.symbolName} 的关键边界加固，可直接带入本轮作答。`
       : verdict === 'partial'
         ? `部分通过（${passedCount}/3 项达标）：主方向正确，补齐剩余检查项即可达到高分标准。`

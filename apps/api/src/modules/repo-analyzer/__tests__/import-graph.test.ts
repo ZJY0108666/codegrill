@@ -84,4 +84,17 @@ describe('import-graph', () => {
     expect(graph.inDegreeByPath['src/services/auth.ts']).toBe(1);
     expect(graph.outDegreeByPath['src/services/user.ts']).toBe(2);
   });
+
+  it('skips TypeScript type-only imports and exports', () => {
+    expect(
+      extractImports(
+        'typescript',
+        [
+          "import type { Config } from './types';",
+          "export type { Result } from './result';",
+          "import { run } from './runtime';",
+        ].join('\n'),
+      ),
+    ).toEqual(['./runtime']);
+  });
 });

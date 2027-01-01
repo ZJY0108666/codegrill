@@ -81,7 +81,11 @@ export class InterviewJobService {
       job.snapshot.updatedAt = nowIso;
     } else if (event.type === 'job_error') {
       job.snapshot.status = 'failed';
-      job.snapshot.error = { code: event.code, message: event.message };
+      job.snapshot.error = {
+        code: event.code,
+        message: event.message,
+        ...(event.details ? { details: event.details } : {}),
+      };
       job.snapshot.updatedAt = nowIso;
     }
 
@@ -180,6 +184,7 @@ export class InterviewJobService {
           type: 'job_error',
           code: error.code,
           message: redactSecrets(error.message),
+          ...(error.details ? { details: error.details } : {}),
         });
       } else {
         this.emit(job, {

@@ -15,6 +15,7 @@ import { GitHubClientService } from './github-client.service';
 import { buildImportGraph } from './import-graph';
 import { RepoAnalyzerError } from './repo-analyzer.errors';
 import { RepoCacheService } from './repo-cache.service';
+import { getSampleRepoFallback } from './sample-snapshots';
 import {
   extractTechStackFingerprints,
   type RawManifestFile,
@@ -28,6 +29,7 @@ export interface AnalyzeProgressEvent {
 }
 
 const CACHE_TTL_SECONDS = 86_400; // 24 hours
+const REF_CACHE_TTL_SECONDS = 300; // 5 minutes short cache for public branch+SHA
 const TOP_FILES_LIMIT = 12;
 const FETCH_CONCURRENCY = 4;
 
@@ -113,14 +115,63 @@ export class RepoAnalyzerService {
         ? `正在核验 ${owner}/${repo}（目录 ${subpath}）仓库信息…`
         : `正在核验 ${owner}/${repo} 仓库信息…`,
     );
-    const metadata = await this.githubClient.getRepoMetadata(owner, repo, tokenOverride);
-    const targetBranch = branch || metadata.defaultBranch;
-    const commitSha = await this.githubClient.getDefaultBranchSha(
-      owner,
-      repo,
-      targetBranch,
-      tokenOverride,
-    );
+    const hasUserToken = Boolean(tokenOverride?.trim());
+    const refCacheKey = `codegrill:ref:${owner.toLowerCase()}/${repo.toLowerCase()}:${branch ?? 'default'}`;
+
+    let metadata: { owner: string; repo: string; defaultBranch: string; sizeKb: number; isPrivate: boolean };
+    let targetBranch: string;
+    let commitSha: string;
+
+    try {
+      const cachedRef =
+        !hasUserToken
+          ? await this.cache.get<{
+              metadata: typeof metadata;
+              targetBranch: string;
+              commitSha: string;
+            }>(refCacheKey)
+          : null;
+
+      if (cachedRef && !cachedRef.metadata.isPrivate) {
+        metadata = cachedRef.metadata;
+        targetBranch = cachedRef.targetBranch;
+        commitSha = cachedRef.commitSha;
+      } else {
+        metadata = await this.githubClient.getRepoMetadata(owner, repo, tokenOverride);
+        targetBranch = branch || metadata.defaultBranch;
+        commitSha = await this.githubClient.getDefaultBranchSha(
+          owner,
+          repo,
+          targetBranch,
+          tokenOverride,
+        );
+        if (!hasUserToken && !metadata.isPrivate) {
+          await this.cache.set(
+            refCacheKey,
+            { metadata, targetBranch, commitSha },
+            REF_CACHE_TTL_SECONDS,
+          );
+        }
+      }
+    } catch (error) {
+      if (
+        error instanceof RepoAnalyzerError &&
+        error.code === ErrorCode.GITHUB_RATE_LIMITED &&
+        !hasUserToken &&
+        !subpath
+      ) {
+        const fallback = getSampleRepoFallback(owner, repo, parsed.data.targetRole);
+        if (fallback) {
+          emit(
+            'extracting_ast',
+            'GitHub 公共配额暂时受限，已自动切换为内置示例快照',
+            { cached: 'true', fallback: 'sample_snapshot', coreFiles: fallback.indexedFiles.length },
+          );
+          return fallback;
+        }
+      }
+      throw error;
+    }
 
     const skipSharedCache = Boolean(tokenOverride?.trim()) || metadata.isPrivate;
     const cacheKey = `codegrill:repo:${owner}/${repo}@${commitSha}:${parsed.data.targetRole}${subpath ? `:${subpath}` : ''}`;

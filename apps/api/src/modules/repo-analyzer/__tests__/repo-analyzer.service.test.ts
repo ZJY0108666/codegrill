@@ -259,4 +259,24 @@ describe('RepoAnalyzerService', () => {
 
     fetchSpy.mockRestore();
   });
+
+  it('falls back to sample snapshot for featured demo repo when anonymous GitHub quota is rate-limited', async () => {
+    const github = createMockGitHubClient();
+    vi.mocked(github.getRepoMetadata).mockRejectedValueOnce(
+      new RepoAnalyzerError(ErrorCode.GITHUB_RATE_LIMITED, 'rate limited', 429),
+    );
+    const cache = new RepoCacheService();
+    const service = new RepoAnalyzerService(github, cache);
+
+    const result = await service.analyze({
+      repoUrl: 'https://github.com/vercel/swr',
+      jdText: '负责前端核心架构设计与性能优化，深入理解 React Hooks 与请求去重。',
+      targetRole: 'frontend',
+    });
+
+    expect(result.owner).toBe('vercel');
+    expect(result.repo).toBe('swr');
+    expect(result.indexedFiles.length).toBeGreaterThan(0);
+    expect(result.repoMap).toContain('vercel/swr');
+  });
 });

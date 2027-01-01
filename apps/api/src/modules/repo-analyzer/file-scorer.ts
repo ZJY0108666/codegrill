@@ -104,6 +104,13 @@ const ROLE_HINTS: Record<TargetRole, string[]> = {
   ],
 };
 
+function isPureTypeFile(lowerPath: string): boolean {
+  return (
+    lowerPath.endsWith('.d.ts') ||
+    /(?:^|\/)(?:types?|interfaces?|typings?)\.tsx?$/.test(lowerPath)
+  );
+}
+
 function isTestOrExampleFile(lowerPath: string): boolean {
   const padded = `/${lowerPath}`;
   return (
@@ -208,7 +215,13 @@ export function scoreAndSelectFiles(
       score -= 1;
     }
 
-    // 5. Test / example penalty (strong enough to beat keyword hits in example paths)
+    // 5. Pure type-definition penalty so runtime modules rank first
+    if (isPureTypeFile(lowerPath)) {
+      score -= 4;
+      reasons.push('penalty:type-def');
+    }
+
+    // 6. Test / example penalty (strong enough to beat keyword hits in example paths)
     if (isTestOrExampleFile(lowerPath)) {
       score -= 20;
       reasons.push('penalty:test-or-example');

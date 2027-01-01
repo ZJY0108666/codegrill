@@ -34,8 +34,18 @@ export function formatApiError(
   payload: Pick<ApiErrorPayload, 'code' | 'message'> | null | undefined,
   httpStatus: number,
   fallbackAction = '请求处理',
+  details?: Record<string, unknown>,
 ): string {
   if (payload?.code === ErrorCode.GITHUB_RATE_LIMITED) {
+    const rawResetAt = details?.resetAt;
+    if (typeof rawResetAt === 'string' && rawResetAt.trim()) {
+      const parsed = new Date(rawResetAt);
+      if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > Date.now()) {
+        const hh = String(parsed.getHours()).padStart(2, '0');
+        const mm = String(parsed.getMinutes()).padStart(2, '0');
+        return `GitHub 访问配额暂时受限，预计 ${hh}:${mm} 恢复（或展开上方「私有仓库访问」填入只读 PAT 立即继续）。`;
+      }
+    }
     return 'GitHub 访问配额暂时受限，请稍等片刻后重试。';
   }
   if (payload?.code === ErrorCode.QUOTA_EXCEEDED) {

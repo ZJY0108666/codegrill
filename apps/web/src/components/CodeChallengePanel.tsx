@@ -38,6 +38,7 @@ interface CodeChallengePanelProps {
   turn: InterviewTurnRecord;
   fileLanguage?: SupportedLanguage;
   cachedChallenge?: CodeChallenge;
+  isEn?: boolean;
   onChallengeLoaded: (turnIndex: number, challenge: CodeChallenge) => void;
   onSolved: (turnIndex: number) => void;
   onInjectSolution: (code: string, summary: string) => void;
@@ -80,12 +81,40 @@ const VERDICT_META: Record<
   },
 };
 
+const TASK_TYPE_LABELS_EN: Record<'bug_fix' | 'edge_hardening' | 'refactor', string> = {
+  bug_fix: 'Bug Fix',
+  edge_hardening: 'Edge Hardening',
+  refactor: 'Refactor',
+};
+
+const VERDICT_META_EN: Record<
+  CodeReviewVerdict,
+  { label: string; badgeClass: string; textClass: string }
+> = {
+  pass: {
+    label: 'Pass',
+    badgeClass: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200',
+    textClass: 'text-emerald-400',
+  },
+  partial: {
+    label: 'Partial',
+    badgeClass: 'border-amber-500/40 bg-amber-500/15 text-amber-200',
+    textClass: 'text-amber-300',
+  },
+  needs_work: {
+    label: 'Needs Work',
+    badgeClass: 'border-red-500/40 bg-red-500/15 text-red-200',
+    textClass: 'text-red-400',
+  },
+};
+
 export function CodeChallengePanel({
   apiBaseUrl,
   sessionId,
   turn,
   fileLanguage,
   cachedChallenge,
+  isEn = false,
   onChallengeLoaded,
   onSolved,
   onInjectSolution,
@@ -257,7 +286,13 @@ export function CodeChallengePanel({
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-medium text-zinc-100">
             <Code2 className="h-4 w-4 text-zinc-400" />
-            {isJsTurn ? '代码实战沙箱' : '真实源码实战 · AI 逐行 Review'}
+            {isJsTurn
+              ? isEn
+                ? 'Coding Challenge Sandbox'
+                : '代码实战沙箱'
+              : isEn
+                ? 'Source Hardening · AI Line Review'
+                : '真实源码实战 · AI 逐行 Review'}
           </h3>
           <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-300">
             {isJsTurn ? '浏览器 Web Worker' : turnLangLabel}
@@ -291,7 +326,13 @@ export function CodeChallengePanel({
             ) : (
               <Zap className="h-3.5 w-3.5" />
             )}
-            {isJsTurn ? '秒开内置实战题' : '秒开源码加固题'}
+            {isJsTurn
+              ? isEn
+                ? 'Instant Bank Challenge'
+                : '秒开内置实战题'
+              : isEn
+                ? 'Instant Hardening Prompt'
+                : '秒开源码加固题'}
           </button>
           <button
             type="button"
@@ -304,7 +345,13 @@ export function CodeChallengePanel({
             ) : (
               <Sparkles className="h-3.5 w-3.5 text-zinc-400" />
             )}
-            {isJsTurn ? 'AI 按源码出题' : 'AI 定制重构题'}
+            {isJsTurn
+              ? isEn
+                ? 'AI Code Challenge'
+                : 'AI 按源码出题'
+              : isEn
+                ? 'AI Refactor Prompt'
+                : 'AI 定制重构题'}
           </button>
         </div>
 
@@ -339,13 +386,33 @@ export function CodeChallengePanel({
             </span>
             {isReviewMode && (
               <span className="rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 font-mono text-[10px] text-blue-300">
-                {TASK_TYPE_LABELS[challenge.taskType ?? 'edge_hardening']}
+                {(isEn ? TASK_TYPE_LABELS_EN : TASK_TYPE_LABELS)[
+                  challenge.taskType ?? 'edge_hardening'
+                ]}
               </span>
             )}
             <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
-              {challenge.source === 'llm' ? 'AI 定制' : isReviewMode ? '源码模板' : '内置题库'}
+              {challenge.source === 'llm'
+                ? isEn
+                  ? 'AI Generated'
+                  : 'AI 定制'
+                : isReviewMode
+                  ? isEn
+                    ? 'Source Template'
+                    : '源码模板'
+                  : isEn
+                    ? 'Built-in Bank'
+                    : '内置题库'}
             </span>
           </div>
+          {challenge.fallbackReason && (
+            <p
+              role="status"
+              className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-200"
+            >
+              {challenge.fallbackReason}
+            </p>
+          )}
           <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-zinc-400">
             {challenge.description}
           </p>
@@ -481,7 +548,13 @@ export function CodeChallengePanel({
             ) : (
               <Sparkles className="h-3.5 w-3.5" />
             )}
-            {isReviewing ? 'AI 逐行 Review 中…' : '提交 AI 逐行 Review'}
+            {isReviewing
+              ? isEn
+                ? 'AI Line Review running…'
+                : 'AI 逐行 Review 中…'
+              : isEn
+                ? 'Submit for AI Line Review'
+                : '提交 AI 逐行 Review'}
           </button>
         ) : (
           <button
@@ -525,18 +598,24 @@ export function CodeChallengePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span
-                className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${VERDICT_META[reviewResult.verdict].badgeClass}`}
+                className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${(isEn ? VERDICT_META_EN : VERDICT_META)[reviewResult.verdict].badgeClass}`}
               >
-                {VERDICT_META[reviewResult.verdict].label}
+                {(isEn ? VERDICT_META_EN : VERDICT_META)[reviewResult.verdict].label}
               </span>
               <span
-                className={`tabular-nums-text font-mono text-sm font-semibold ${VERDICT_META[reviewResult.verdict].textClass}`}
+                className={`tabular-nums-text font-mono text-sm font-semibold ${(isEn ? VERDICT_META_EN : VERDICT_META)[reviewResult.verdict].textClass}`}
               >
                 {reviewResult.score}/100
               </span>
             </div>
             <span className="font-mono text-[10px] text-zinc-500">
-              {reviewResult.source === 'llm' ? 'AI 静态评审' : '离线规则评审'}
+              {reviewResult.source === 'llm'
+                ? isEn
+                  ? 'AI Static Review'
+                  : 'AI 静态评审'
+                : isEn
+                  ? 'Heuristic Review'
+                  : '离线规则评审'}
             </span>
           </div>
 

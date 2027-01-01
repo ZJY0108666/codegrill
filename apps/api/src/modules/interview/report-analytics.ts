@@ -40,6 +40,20 @@ const COMPANY_LABEL_ZH: Record<CompanyStyle, string> = {
   faang_en: '海外大厂英文面',
 };
 
+const SENIORITY_LABEL_EN: Record<Seniority, string> = {
+  intern: 'Intern / New Grad',
+  junior: 'Junior (1–3 yrs)',
+  senior: 'Senior (3–5+ yrs)',
+};
+
+const COMPANY_LABEL_EN: Record<CompanyStyle, string> = {
+  general: 'General Big Tech',
+  bytedance: 'ByteDance Style',
+  ali_meituan: 'Alibaba / Meituan Style',
+  tencent: 'Tencent Style',
+  faang_en: 'FAANG / Overseas',
+};
+
 function hasCjk(text?: string): boolean {
   return Boolean(text && CJK_REGEX.test(text));
 }
@@ -282,12 +296,14 @@ export function buildGroundedSeniorityBenchmark(
   if (llmNextOk) {
     nextActionSummary = llmBenchmark!.nextActionSummary;
   } else if (isEn) {
+    const seniorityLabel = SENIORITY_LABEL_EN[targetSeniority];
+    const companyLabel = COMPANY_LABEL_EN[companyStyle];
     nextActionSummary =
       verdict === 'strong_hire'
-        ? `Exceeds the ${targetSeniority} bar for ${companyStyle}. Run one pressure round focusing on 10x failure recovery math and concise English STAR delivery.`
+        ? `Exceeds the ${seniorityLabel} bar for ${companyLabel}. Run one pressure round focusing on 10x failure recovery math and concise English STAR delivery.`
         : verdict === 'hire'
-          ? `Meets the ${targetSeniority} bar for ${companyStyle}. Drill the weakest hotspot below with explicit trade-off costs and P95 metrics.`
-          : `Below the ${targetSeniority} bar for ${companyStyle}. Retry missed/partial turns using the 4-step outline (Clarify -> Code Path -> Failure Mode -> Metric).`;
+          ? `Meets the ${seniorityLabel} bar for ${companyLabel}. Drill the weakest hotspot below with explicit trade-off costs and P95 metrics.`
+          : `Below the ${seniorityLabel} bar for ${companyLabel}. Retry missed/partial turns using the 4-step outline (Clarify -> Code Path -> Failure Mode -> Metric).`;
   } else {
     nextActionSummary =
       verdict === 'strong_hire'

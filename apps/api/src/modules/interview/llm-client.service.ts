@@ -449,7 +449,7 @@ export class LlmClientService {
         : {
             depthScore: 1,
             coveredPoints: ['已跳过本题'],
-            gapSummary: `本轮主动跳过了 \`${turn.evidence.symbolName}\`，建议先阅读参考思路再点击「重答特训」。`,
+            gapSummary: `本轮主动跳过了 \`${turn.evidence.symbolName}\`，建议先阅读参考思路并重新梳理实现细节。`,
             action: 'next_topic',
             referenceAnswerHint: `可按“场景约束 → \`${turn.evidence.symbolName}\` 具体实现 → 边界/并发兜底（如超时、去重、回退）→ 可观测指标”四段式作答。`,
             rubric: {
@@ -458,7 +458,7 @@ export class LlmClientService {
               depthAndTradeoff: 0,
               clarity: 5,
               totalScore: 5,
-              missingPoints: ['本题已跳过，建议先阅读参考思路后重答特训'],
+              missingPoints: ['本题已跳过，建议先阅读参考思路后再复练'],
               scoreRationale: '本轮已主动跳过，系统已提供参考高分思路并切换下一题。',
             },
           };
@@ -855,7 +855,7 @@ export class LlmClientService {
             improvementTip: 'Map the top 2 JD responsibilities to concrete code-grounded STAR stories with verifiable testability impact.',
           },
         },
-        summary: `Completed the ${session.maxTurns}-turn English mock interview for ${session.owner}/${session.repo} (style: faang_en, seniority: ${seniority}, strictness: ${session.strictness}, offline mock mode). Add LLM_API_KEY for live deep review.`,
+        summary: `Completed the ${session.maxTurns}-turn English mock interview for ${session.owner}/${session.repo} (FAANG / English, ${seniority === 'intern' ? 'Intern / New Grad' : seniority === 'senior' ? 'Senior (3–5+ yrs)' : 'Junior (1–3 yrs)'}, demo mode). Switch to live model for deeper semantic review.`,
         strengths: [
           `Clear repository layout with ${session.repoAnalysis.indexedFiles.length} core modules indexed for code-grounded probing.`,
           `Anchored explanations to concrete source files such as \`${firstEv.filePath}\` with pragmatic engineering focus.`,
@@ -961,7 +961,7 @@ export class LlmClientService {
           improvementTip: '结合 JD 中最靠前的 2 条职责，提前准备对应模块的可量化成果故事。',
         },
       },
-      summary: `已完成 ${session.owner}/${session.repo} 的 ${session.maxTurns} 轮自适应模拟面试（严格度：${session.strictness}，当前为离线 Mock 模式，填入 LLM_API_KEY 后可切换真实大模型深度评审）。`,
+      summary: `已完成 ${session.owner}/${session.repo} 的 ${session.maxTurns} 轮自适应模拟面试（当前为演示模式，配置真模型后可获得更深度的代码语义追问与评审）。`,
       strengths: [
         `核心项目结构清晰，已完成 ${session.repoAnalysis.indexedFiles.length} 个重点模块的符号索引。`,
         `能够针对真实代码位置（如 \`${firstEv.filePath}\`）展开解释，具备工程落地视角。`,
@@ -988,16 +988,16 @@ export class LlmClientService {
           situation: `在 ${session.repo} 项目的 \`${firstEv.filePath}\` 等核心模块迭代中，缺乏统一的边界校验与故障降级规范。`,
           task: '在不破坏现有外部接口的前提下，提升核心链路的可维护性与异常容错能力。',
           action: `围绕 \`${firstEv.symbolName}\` 抽象输入校验与错误处理边界，补齐离线单元测试并收敛模块依赖。`,
-          result: '核心路径缺陷回归成本明显降低，代码结构满足高内聚低耦合的工程规范（建议填入实际指标）。',
-          markdown: `- **${session.repo} 核心模块稳定性加固**：针对 \`${firstEv.filePath}\` 边界校验不足问题，围绕 \`${firstEv.symbolName}\` 抽离统一校验与异常处理逻辑并补齐离线单测，显著提升核心链路可维护性。`,
+          result: '核心路径缺陷回归成本明显降低，代码结构满足高内聚低耦合的工程规范（[填入实际指标]）。',
+          markdown: `- **${session.repo} 核心模块稳定性加固**：针对 \`${firstEv.filePath}\` 边界校验不足问题，围绕 \`${firstEv.symbolName}\` 抽离统一校验与异常处理逻辑并补齐离线单测（[填入实际指标]）。`,
         },
         {
           title: `${session.repo} 关键路径性能与可观测性优化`,
           situation: `随着 ${session.targetRole} 场景下请求量增长，\`${secondEv.filePath}\` 所在路径面临重复计算与高延迟风险。`,
           task: '识别关键瓶颈并建立低成本的性能保护与监控机制。',
           action: `分析 \`${secondEv.symbolName}\` 调用链路，引入缓存复用、限流保护或并发控制策略并输出前后对比基线。`,
-          result: '有效降低冗余开销并保障高负载下的服务稳定性（建议填入实际 QPS / 延迟 / 命中率数据）。',
-          markdown: `- **${session.repo} 关键路径性能优化**：定位 \`${secondEv.filePath}\`（\`${secondEv.symbolName}\`）的冗余开销瓶颈，设计缓存复用与限流保护策略，显著改善请求延迟与稳定性。`,
+          result: '有效降低冗余开销并保障高负载下的服务稳定性（[填入实际 QPS / 延迟 / 命中率数据]）。',
+          markdown: `- **${session.repo} 关键路径性能优化**：定位 \`${secondEv.filePath}\`（\`${secondEv.symbolName}\`）的冗余开销瓶颈，设计缓存复用与限流保护策略（[填入实际 QPS / 延迟 / 命中率数据]）。`,
         },
       ],
       englishStarRewrites: [
@@ -1006,8 +1006,8 @@ export class LlmClientService {
           situation: `Core modules such as \`${firstEv.filePath}\` lacked strict boundary validation and deterministic fallback handling.`,
           task: 'Strengthen runtime resilience without breaking public API contracts.',
           action: `Refactored input validation and error boundaries around \`${firstEv.symbolName}\` and added offline unit tests.`,
-          result: 'Reduced regression risk on critical paths and improved maintainability (add real metrics before submitting).',
-          markdown: `- **${session.repo} Reliability Hardening**: Refactored validation and error boundaries around \`${firstEv.symbolName}\` in \`${firstEv.filePath}\`, adding offline unit tests to lower regression risk.`,
+          result: 'Reduced regression risk on critical paths and improved maintainability ([INSERT_REAL_METRIC]).',
+          markdown: `- **${session.repo} Reliability Hardening**: Refactored validation and error boundaries around \`${firstEv.symbolName}\` in \`${firstEv.filePath}\`, adding offline unit tests to lower regression risk ([INSERT_REAL_METRIC]).`,
         },
         {
           title: `Optimized Critical-Path Throughput in ${session.repo}`,

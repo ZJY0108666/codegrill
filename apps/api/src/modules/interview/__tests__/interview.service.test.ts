@@ -289,6 +289,7 @@ describe('InterviewService', () => {
       repoUrl: 'https://github.com/vercel/swr',
       jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
       targetRole: 'frontend',
+      strictness: 'pressure',
     });
 
     expect(genSpy).toHaveBeenCalledTimes(2);
@@ -296,6 +297,44 @@ describe('InterviewService', () => {
     expect(genSpy.mock.calls[1]?.[1]).toBe('fast');
     expect(session.tokenUsed).toBe(220);
     expect(session.turns[0]?.evidence.symbolName).toBe('getCache');
+  });
+
+  it('routes standard turns to fast tier when LLM_QUESTION_TIER=auto and surfaces fallbackReason on challenge failure', async () => {
+    const prevTier = process.env.LLM_QUESTION_TIER;
+    process.env.LLM_QUESTION_TIER = 'auto';
+    try {
+      const analyzer = createAnalyzerMock();
+      const llm = new LlmClientService();
+      vi.spyOn(llm, 'getMode').mockReturnValue('live');
+      const genSpy = vi.spyOn(llm, 'generateJson').mockResolvedValueOnce({
+        rawJson: JSON.stringify({
+          turnIndex: 1,
+          question: '请说明 src/cache.ts 中 getCache 的并发去重策略。',
+          intent: '并发去重',
+          evidence: { filePath: 'src/cache.ts', symbolName: 'getCache', startLine: 10, endLine: 45 },
+        }),
+        tokensUsed: 120,
+      });
+
+      const service = new InterviewService(analyzer, llm, new SessionStoreService());
+      const session = await service.createSession({
+        repoUrl: 'https://github.com/vercel/swr',
+        jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+        targetRole: 'frontend',
+        strictness: 'standard',
+        companyStyle: 'faang_en',
+      });
+
+      expect(genSpy.mock.calls[0]?.[1]).toBe('fast');
+
+      genSpy.mockRejectedValueOnce(new Error('upstream timeout'));
+      const challenge = await service.generateTurnChallenge(session.id, 1, { preferBank: false });
+      expect(challenge.source).toBe('bank');
+      expect(challenge.fallbackReason).toContain('upstream timeout');
+    } finally {
+      if (prevTier === undefined) delete process.env.LLM_QUESTION_TIER;
+      else process.env.LLM_QUESTION_TIER = prevTier;
+    }
   });
 
   it('supports early report generation only after at least one answer and populates granular rubric details', async () => {

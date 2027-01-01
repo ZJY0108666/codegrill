@@ -242,7 +242,7 @@ export interface InterviewJobSnapshot {
   status: 'running' | 'completed' | 'failed';
   stages: InterviewJobStageEntry[];
   sessionId?: string;
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; details?: Record<string, unknown> };
   updatedAt: string;
 }
 
@@ -255,4 +255,4 @@ export type SseJobEvent =
       stats?: Record<string, number | string>;
     }
   | { type: 'job_completed'; sessionId: string; session: InterviewSessionState }
-  | { type: 'job_error'; code: string; message: string };
+  | { type: 'job_error'; code: string; message: string; details?: Record<string, unknown> };

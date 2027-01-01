@@ -32,6 +32,7 @@ export const SandboxCodeChallengeSchema = z.object({
   tests: z.array(ChallengeTestCaseSchema).min(3).max(8),
   hint: z.string().trim().max(240).optional(),
   source: z.enum(['llm', 'bank']).optional().default('llm'),
+  fallbackReason: z.string().trim().max(240).optional(),
 });
 export type SandboxCodeChallenge = z.infer<typeof SandboxCodeChallengeSchema>;
 
@@ -48,6 +49,7 @@ export const ReviewCodeChallengeSchema = z.object({
   checklist: z.array(z.string().trim().min(2).max(200)).min(3).max(5),
   hint: z.string().trim().max(240).optional(),
   source: z.enum(['llm', 'bank']).optional().default('llm'),
+  fallbackReason: z.string().trim().max(240).optional(),
 });
 export type ReviewCodeChallenge = z.infer<typeof ReviewCodeChallengeSchema>;
 

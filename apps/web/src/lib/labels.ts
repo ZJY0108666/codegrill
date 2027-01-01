@@ -63,3 +63,52 @@ export const HIRING_VERDICT_LABELS: Record<HiringVerdict, string> = {
   borderline: '待定 / 需补强',
   no_hire: '暂不推荐',
 };
+
+export const COMPANY_STYLE_LABELS_EN: Record<CompanyStyle, string> = {
+  general: 'General Tech',
+  bytedance: 'ByteDance · Deep Dive',
+  ali_meituan: 'Alibaba / Meituan · High Scale',
+  tencent: 'Tencent · Fundamentals & Design',
+  faang_en: 'FAANG · English Interview',
+};
+
+export const SENIORITY_LABELS_EN: Record<Seniority, string> = {
+  intern: 'Intern / New Grad',
+  junior: '1–3 yrs (Mid)',
+  senior: '3–5+ yrs (Senior)',
+};
+
+export const INTERVIEW_MODE_LABELS_EN: Record<InterviewMode, string> = {
+  practice: 'Practice Mode',
+  realistic: 'Realistic Mode',
+};
+
+export const SEVERITY_LABELS_EN: Record<'high' | 'medium' | 'low', string> = {
+  high: 'High Risk',
+  medium: 'Medium Risk',
+  low: 'Low Risk',
+};
+
+export const HOTSPOT_STATUS_LABELS_EN: Record<HotspotCoverageStatus, string> = {
+  mastered: 'Mastered',
+  partial: 'Partial',
+  missed: 'Missed',
+};
+
+export const HIRING_VERDICT_LABELS_EN: Record<HiringVerdict, string> = {
+  strong_hire: 'Strong Hire',
+  hire: 'Hire',
+  borderline: 'Borderline',
+  no_hire: 'No Hire',
+};
+
+export const DIMENSION_LABELS_EN: Record<
+  'codeDepth' | 'edgeAndFault' | 'concurrencyPerf' | 'architecture' | 'jdAlignment',
+  string
+> = {
+  codeDepth: 'Code Depth',
+  edgeAndFault: 'Edge & Resilience',
+  concurrencyPerf: 'Concurrency & Perf',
+  architecture: 'Architecture & Trade-offs',
+  jdAlignment: 'JD Alignment',
+};

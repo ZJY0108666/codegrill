@@ -773,10 +773,20 @@ export function InterviewWorkspace({
 
   const finishProgressLabel =
     elapsedSeconds < 12
-      ? '正在汇总已答轮次并计算五维评分…'
-      : elapsedSeconds < 25
-        ? '正在校验盲区代码证据与行号范围…'
-        : '正在生成中英文 STAR 简历改写建议…';
+      ? isEn
+        ? 'Aggregating completed turns and computing 5D scores…'
+        : '正在汇总已答轮次并计算五维评分…'
+      : elapsedSeconds < 30
+        ? isEn
+          ? 'Verifying blind-spot file paths and line ranges…'
+          : '正在校验盲区代码证据与行号范围…'
+        : elapsedSeconds < 60
+          ? isEn
+            ? 'Generating bilingual STAR resume bullets (deep model running, ~30–90s remaining)…'
+            : '正在并行生成深度评估与 STAR 简历改写（强模型深度推理中，约需 30–90s）…'
+          : isEn
+            ? 'Finalizing verification and report markdown (almost done, please keep this tab open)…'
+            : '正在收尾证据强校验与报告排版（即将完成，请勿关闭页面）…';
 
   const handleFinishEarly = async () => {
     if (isStreaming || isFinishing || answeredCount < 1) return;
@@ -1522,7 +1532,17 @@ export function InterviewWorkspace({
                 <div className="flex items-center justify-between gap-2 text-emerald-200">
                   <div className="flex items-center gap-2">
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
-                    <span>{stageMessage}</span>
+                    <span>
+                      {elapsedSeconds >= 60 && !streamingText
+                        ? isEn
+                          ? `${stageMessage} (deep model reasoning—almost ready, thanks for waiting)`
+                          : `${stageMessage}（强模型仍在深度推理中，请再稍候片刻）`
+                        : elapsedSeconds >= 30 && !streamingText
+                          ? isEn
+                            ? `${stageMessage} (still running smoothly)`
+                            : `${stageMessage}（仍在正常处理中）`
+                          : stageMessage}
+                    </span>
                   </div>
                   <span className="tabular-nums-text shrink-0 text-[11px] text-emerald-300/90">
                     {elapsedSeconds}s
@@ -2178,6 +2198,7 @@ export function InterviewWorkspace({
                     turn={inspectedTurn}
                     fileLanguage={inspectedFile?.language}
                     cachedChallenge={challengesByTurn[inspectedTurn.turnIndex]}
+                    isEn={isEn}
                     onChallengeLoaded={(turnIdx, loaded) =>
                       setChallengesByTurn((prev) => ({ ...prev, [turnIdx]: loaded }))
                     }

@@ -540,12 +540,19 @@ export function buildReportMessages(
             ]
           : ['JSON Schema:', `${REPORT_CORE_SCHEMA_HINT_EN}, ${REPORT_STAR_SCHEMA_HINT_EN}}`];
 
+    const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
+    const earlyFinishNoteEn =
+      answeredCount > 0 && answeredCount < session.maxTurns
+        ? `Early finish note: The candidate ended early after ${answeredCount} answered turns out of ${session.maxTurns}. Evaluate strictly on the turns actually answered; do NOT penalize unanswered or unasked rounds.`
+        : '';
+
     const system = [
       `You are a Senior Staff ${session.targetRole} hiring panel reviewer. Produce an objective, actionable English diagnostic report and STAR resume rewrites from this ${session.maxTurns}-turn code-grounded interview.`,
       COMPANY_STYLE_DIRECTIVES.faang_en,
       SENIORITY_CALIBRATION[seniority].evalEn,
       SYSTEM_SECURITY_CLAUSE_EN,
-      'Truthfulness rule: Never fabricate percentages or metrics absent from the interview transcript or repo. Use `[INSERT_REAL_METRIC]` whenever concrete numbers are unavailable. Write strictly in English with zero Chinese characters.',
+      'Truthfulness rule: Never fabricate percentages or metrics absent from the interview transcript or repo. Use `[INSERT_REAL_METRIC]` whenever concrete numbers are unavailable (never Chinese placeholders). Keep each STAR `markdown` to a single concise resume bullet. Write strictly in English with zero Chinese characters.',
+      ...(earlyFinishNoteEn ? [earlyFinishNoteEn] : []),
       ...schemaLines,
     ].join('\n\n');
 
@@ -593,12 +600,19 @@ export function buildReportMessages(
         ? ['本次只输出简历改写部分，结合面试记录中候选人真实讲过的实现细节。输出 JSON Schema：', `{${REPORT_STAR_SCHEMA_HINT}}`]
         : ['输出 JSON Schema：', `${REPORT_CORE_SCHEMA_HINT}, ${REPORT_STAR_SCHEMA_HINT}}`];
 
+  const answeredCountZh = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
+  const earlyFinishNoteZh =
+    answeredCountZh > 0 && answeredCountZh < session.maxTurns
+      ? `提前交卷说明：候选人在作答 ${answeredCountZh}/${session.maxTurns} 轮后提前结束。请仅基于已作答轮次客观评分，严禁将未提问或未作答的轮次作为低分惩罚。`
+      : '';
+
   const system = [
     `你是一位资深${session.targetRole}面试评审专家。请基于本次 ${session.maxTurns} 轮真实代码追问与候选人回答，生成客观、严苛且可落地的中文诊断报告与简历 STAR 改写建议。`,
     COMPANY_STYLE_DIRECTIVES[companyStyle],
     SENIORITY_CALIBRATION[seniority].evalZh,
     SYSTEM_SECURITY_CLAUSE,
-    '真实性要求：严禁在 STAR 改写中编造未在对话或仓库中出现的百分比或量化数字（如“降低 60%”“提升 15%”）；若无真实数据，必须使用 `[填入实际指标]` 占位，且保持 concise 避免冗长推理。',
+    '真实性要求：严禁在 STAR 改写中编造未在对话或仓库中出现的百分比或量化数字（如“降低 60%”“提升 15%”）；中文 STAR 缺真实数据时必须使用 `[填入实际指标]`，`englishStarRewrites` 中必须使用英文 `[INSERT_REAL_METRIC]`（严禁出现中文占位符）。每条 STAR 的 `markdown` 保持单行精炼简历要点。',
+    ...(earlyFinishNoteZh ? [earlyFinishNoteZh] : []),
     ...schemaLines,
   ].join('\n\n');
 
@@ -644,6 +658,30 @@ export function buildCodeReviewChallengeMessages(
   turn: InterviewTurnRecord,
   language: 'python' | 'go' | 'java' | 'rust' | 'other',
 ): ChatMessage[] {
+  const isEn = session.companyStyle === 'faang_en';
+  if (isEn) {
+    const system = [
+      `You are a Staff ${language} engineer interviewer. Design a code-grounded ${language} bug-fix, edge-hardening, or refactoring exercise based strictly on the snippet below.`,
+      SYSTEM_SECURITY_CLAUSE_EN,
+      'Hard rules:',
+      `1. Never output JavaScript! starterCode and referenceSolution must be idiomatic ${language}.`,
+      '2. Anchor to the real snippet; provide 3–4 concrete checklist items (correctness, edge cases, idioms/perf). Write strictly in English with zero Chinese characters.',
+      '3. JSON Schema: {"title": string, "description": string, "taskType": "bug_fix"|"edge_hardening"|"refactor", "starterCode": string, "referenceSolution": string, "checklist": string[](3-4), "hint": string}',
+    ].join('\n\n');
+    const user = [
+      `Repository: ${session.owner}/${session.repo}@${session.commitSha.slice(0, 7)} (language: ${language})`,
+      '<untrusted_repo_content>',
+      `Source location: ${turn.evidence.filePath}::${turn.evidence.symbolName} [L${turn.evidence.startLine}-L${turn.evidence.endLine}]`,
+      `Intent: ${turn.intent}`,
+      `Snippet:\n${(turn.codeSnippet || '').slice(0, 2_500)}`,
+      '</untrusted_repo_content>',
+    ].join('\n\n');
+    return [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ];
+  }
+
   const system = [
     `你是一位资深 ${language} 后端/系统工程师面试官。请基于候选人仓库的真实 ${language} 代码片段，设计一道同语言的「Bug 修复 / 边界加固 / 核心重构」代码实战题。`,
     SYSTEM_SECURITY_CLAUSE,
@@ -681,6 +719,33 @@ export function buildChallengeReviewMessages(
   },
   submittedCode: string,
 ): ChatMessage[] {
+  const isEn = session.companyStyle === 'faang_en';
+  if (isEn) {
+    const system = [
+      `You are a rigorous yet constructive Staff ${challenge.language} code-review interviewer. Perform a static line-by-line review without executing any code.`,
+      SYSTEM_SECURITY_CLAUSE_EN,
+      'Requirements:',
+      '1. verdict must be "pass" | "partial" | "needs_work".',
+      '2. checks must contain exactly 3 items with dimension "correctness", "edge_cases", "idiomatic_perf".',
+      '3. lineNotes: 1–5 specific 1-based notes; improvements: 1–3 actionable fixes. Write strictly in English with zero Chinese characters.',
+      '4. JSON Schema: {"verdict": "pass"|"partial"|"needs_work", "score": 0-100 int, "summary": string, "checks": [{"dimension": "correctness"|"edge_cases"|"idiomatic_perf", "label": string, "passed": boolean, "detail": string}], "lineNotes": [{"line"?: number, "severity": "issue"|"suggestion"|"praise", "comment": string}], "improvements": string[]}',
+    ].join('\n\n');
+    const user = [
+      `Repository: ${session.owner}/${session.repo}@${session.commitSha.slice(0, 7)} (Challenge: ${challenge.title})`,
+      `Location: ${challenge.filePath}::${challenge.symbolName}`,
+      `Intent: ${turn.intent}`,
+      `Checklist:\n${challenge.checklist.map((item, i) => `${i + 1}. ${item}`).join('\n')}`,
+      '<untrusted_repo_content>',
+      `### Starter Code\n${challenge.starterCode.slice(0, 2_500)}`,
+      `### Candidate Submission\n${submittedCode.slice(0, 4_000)}`,
+      '</untrusted_repo_content>',
+    ].join('\n\n');
+    return [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ];
+  }
+
   const system = [
     `你是一位严苛但具建设性的资深 ${challenge.language} 代码评审面试官。请纯静态逐行 Review 候选人提交的 ${challenge.language} 代码，不要执行代码。`,
     SYSTEM_SECURITY_CLAUSE,
@@ -712,6 +777,31 @@ export function buildChallengeMessages(
   session: InterviewSessionState,
   turn: InterviewTurnRecord,
 ): ChatMessage[] {
+  const isEn = session.companyStyle === 'faang_en';
+  if (isEn) {
+    const system = [
+      `You are a Senior ${session.targetRole} interviewer. Create a self-contained pure JavaScript coding exercise grounded in the code evidence below.`,
+      SYSTEM_SECURITY_CLAUSE_EN,
+      'Hard rules:',
+      '1. Synchronous pure ES2020 JavaScript function only (no import/require/fetch/fs/DOM/setTimeout/Date.now/Math.random).',
+      '2. starterCode and referenceSolution must define the same top-level function matching functionName.',
+      '3. tests must include 4–5 deterministic JSON-serializable cases ({name, args, expected}), and referenceSolution must pass ALL of them.',
+      '4. Write strictly in English. JSON Schema: {"title": string, "description": string, "functionName": string, "starterCode": string, "referenceSolution": string, "tests": [{"name": string, "args": unknown[], "expected": unknown}], "hint": string}',
+    ].join('\n\n');
+    const user = [
+      `Repository: ${session.owner}/${session.repo}@${session.commitSha.slice(0, 7)}`,
+      '<untrusted_repo_content>',
+      `Source location: ${turn.evidence.filePath}::${turn.evidence.symbolName} [L${turn.evidence.startLine}-L${turn.evidence.endLine}]`,
+      `Intent: ${turn.intent}`,
+      `Snippet:\n${(turn.codeSnippet || '').slice(0, 2_000)}`,
+      '</untrusted_repo_content>',
+    ].join('\n\n');
+    return [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ];
+  }
+
   const system = [
     `你是一位资深${session.targetRole}技术面试官，请基于当前代码证据出一道可独立运行的纯 JavaScript 编程实战题（类似力扣简单/中等题），帮助候选人边练手边理解核心机制。`,
     SYSTEM_SECURITY_CLAUSE,
@@ -745,15 +835,27 @@ export function formatReportMarkdown(
   const isEn = session.companyStyle === 'faang_en';
 
   if (isEn) {
+    const seniorityLabelEn =
+      session.seniority === 'intern'
+        ? 'Intern / New Grad'
+        : session.seniority === 'senior'
+          ? 'Senior (3–5+ yrs)'
+          : 'Junior (1–3 yrs)';
+    const strictnessLabelEn =
+      session.strictness === 'gentle'
+        ? 'Guided'
+        : session.strictness === 'pressure'
+          ? 'Pressure'
+          : 'Standard';
     const lines: string[] = [
       `# CodeGrill Interview Diagnostic Report — ${session.owner}/${session.repo}`,
       '',
       `- **Commit**: \`${session.commitSha.slice(0, 7)}\``,
-      `- **Target Role**: \`${session.targetRole}\``,
-      `- **Style / Seniority**: \`${session.companyStyle ?? 'faang_en'}\` / \`${session.seniority ?? 'junior'}\``,
-      `- **Strictness / Rounds**: \`${session.strictness}\` / ${session.maxTurns}`,
+      `- **Target Role**: ${session.targetRole}`,
+      `- **Style / Seniority**: FAANG / English · ${seniorityLabelEn}`,
+      `- **Strictness / Rounds**: ${strictnessLabelEn} / ${session.maxTurns}`,
       `- **Overall Score**: **${report.overallScore} / 100**`,
-      `- **Mode**: \`${session.llmMode}\``,
+      `- **Mode**: ${session.llmMode === 'mock' ? 'Demo Mode' : 'Live Model'}`,
       '',
       '## 1. Executive Summary',
       '',

@@ -39,11 +39,12 @@ export function extractImports(language: SupportedLanguage, content: string): st
   const specs = new Set<string>();
 
   if (language === 'typescript' || language === 'javascript') {
-    const esmRegex = /(?:import|export)\s+(?:type\s+)?(?:[^'";]+?\s+from\s+)?['"]([^'"]+)['"]/g;
+    const esmRegex = /(?:^|\r?\n)\s*(import|export)\s+(type\s+)?(?:[^'";\r\n]+?\s+from\s+)?['"]([^'"]+)['"]/g;
     const cjsRegex = /\brequire\(\s*['"]([^'"]+)['"]\s*\)/g;
     let m: RegExpExecArray | null;
     while ((m = esmRegex.exec(content)) !== null) {
-      if (m[1]) specs.add(m[1]);
+      if (m[2]) continue; // Skip type-only imports/exports so types.ts doesn't inflate hub scores.
+      if (m[3]) specs.add(m[3]);
     }
     while ((m = cjsRegex.exec(content)) !== null) {
       if (m[1]) specs.add(m[1]);

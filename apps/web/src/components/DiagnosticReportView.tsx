@@ -40,10 +40,16 @@ import {
 } from 'lucide-react';
 import {
   COMPANY_STYLE_LABELS,
+  COMPANY_STYLE_LABELS_EN,
+  DIMENSION_LABELS_EN,
   HIRING_VERDICT_LABELS,
+  HIRING_VERDICT_LABELS_EN,
   HOTSPOT_STATUS_LABELS,
+  HOTSPOT_STATUS_LABELS_EN,
   SENIORITY_LABELS,
+  SENIORITY_LABELS_EN,
   SEVERITY_LABELS,
+  SEVERITY_LABELS_EN,
 } from '../lib/labels';
 import { formatTurnDuration } from '../lib/turn-timer';
 import {
@@ -108,23 +114,10 @@ const VERDICT_STYLES: Record<HiringVerdict, string> = {
   no_hire: 'border-rose-500/45 bg-rose-500/15 text-rose-200',
 };
 
-const VERDICT_LABELS_EN: Record<HiringVerdict, string> = {
-  strong_hire: 'Strong Hire',
-  hire: 'Hire',
-  borderline: 'Borderline',
-  no_hire: 'No Hire',
-};
-
 const HOTSPOT_STATUS_STYLES: Record<HotspotCoverageStatus, string> = {
   mastered: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
   partial: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
   missed: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
-};
-
-const HOTSPOT_STATUS_LABELS_EN: Record<HotspotCoverageStatus, string> = {
-  mastered: 'Mastered',
-  partial: 'Partial',
-  missed: 'Missed',
 };
 
 const RADAR_RINGS = [0.33, 0.66, 1];
@@ -133,10 +126,12 @@ function FiveDimRadarChart({
   dimensions,
   activeDim,
   onSelectDim,
+  isEn = false,
 }: {
   dimensions: NonNullable<DiagnosticReport['dimensions']>;
   activeDim: DimKey;
   onSelectDim: (key: DimKey) => void;
+  isEn?: boolean;
 }) {
   const cx = 160;
   const cy = 116;
@@ -245,7 +240,7 @@ function FiveDimRadarChart({
             onClick={() => onSelectDim(dim.key)}
             onMouseEnter={() => onSelectDim(dim.key)}
           >
-            {dim.label}
+            {isEn ? DIMENSION_LABELS_EN[dim.key] : dim.label}
           </text>
         );
       })}
@@ -701,9 +696,11 @@ export function DiagnosticReportView({
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-base font-medium text-zinc-100">
               <Gauge className="h-4 w-4 text-zinc-400" />
-              五维能力评分
+              {isEn ? '5-Dimension Scorecard' : '五维能力评分'}
             </h3>
-            <span className="font-mono text-[11px] text-zinc-500 print:hidden">点击维度查看详情</span>
+            <span className="font-mono text-[11px] text-zinc-500 print:hidden">
+              {isEn ? 'Click a dimension for details' : '点击维度查看详情'}
+            </span>
           </div>
           <div className="grid items-center gap-6 md:grid-cols-2">
             <div className="min-w-0">
@@ -711,6 +708,7 @@ export function DiagnosticReportView({
                 dimensions={report.dimensions}
                 activeDim={activeDim}
                 onSelectDim={setActiveDim}
+                isEn={isEn}
               />
             </div>
             <div className="min-w-0 space-y-3">
@@ -734,7 +732,7 @@ export function DiagnosticReportView({
                   >
                     <div className="mb-1.5 flex items-center justify-between text-xs">
                       <span className={isActive ? 'font-medium text-zinc-100' : 'text-zinc-300'}>
-                        {dim.label}
+                        {isEn ? DIMENSION_LABELS_EN[dim.key] : dim.label}
                       </span>
                       <span className="inline-flex items-center gap-2 font-mono">
                         {detail && (
@@ -764,7 +762,9 @@ export function DiagnosticReportView({
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-zinc-100">
-                    {DIMENSION_LABELS.find((d) => d.key === activeDim)?.label}
+                    {isEn
+                      ? DIMENSION_LABELS_EN[activeDim]
+                      : DIMENSION_LABELS.find((d) => d.key === activeDim)?.label}
                   </span>
                   <span
                     className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
@@ -843,15 +843,21 @@ export function DiagnosticReportView({
             </h3>
             <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
               <span className="rounded-md border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 font-sans text-blue-200">
-                {isEn ? benchmark.companyStyle : COMPANY_STYLE_LABELS[benchmark.companyStyle]}
+                {isEn
+                  ? COMPANY_STYLE_LABELS_EN[benchmark.companyStyle]
+                  : COMPANY_STYLE_LABELS[benchmark.companyStyle]}
               </span>
               <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-sans text-zinc-300">
-                {isEn ? benchmark.targetSeniority : SENIORITY_LABELS[benchmark.targetSeniority]}
+                {isEn
+                  ? SENIORITY_LABELS_EN[benchmark.targetSeniority]
+                  : SENIORITY_LABELS[benchmark.targetSeniority]}
               </span>
               <span
                 className={`rounded-md border px-2 py-0.5 font-sans font-medium ${VERDICT_STYLES[benchmark.verdict]}`}
               >
-                {isEn ? VERDICT_LABELS_EN[benchmark.verdict] : HIRING_VERDICT_LABELS[benchmark.verdict]}
+                {isEn
+                  ? HIRING_VERDICT_LABELS_EN[benchmark.verdict]
+                  : HIRING_VERDICT_LABELS[benchmark.verdict]}
               </span>
             </div>
           </div>
@@ -964,7 +970,9 @@ export function DiagnosticReportView({
       )}
 
       <section className="surface-card report-card rounded-xl p-6 sm:p-7">
-        <h3 className="mb-3 text-base font-medium text-zinc-100">亮点与优势</h3>
+        <h3 className="mb-3 text-base font-medium text-zinc-100">
+          {isEn ? 'Strengths' : '亮点与优势'}
+        </h3>
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-zinc-300">
           {report.strengths.map((item) => (
             <li key={item}>{item}</li>
@@ -975,7 +983,7 @@ export function DiagnosticReportView({
       <section className="scroll-mt-24 space-y-3">
         <h3 className="flex items-center gap-2 text-base font-medium text-zinc-100">
           <ShieldAlert className="h-4 w-4 text-amber-400" />
-          面试盲区诊断
+          {isEn ? 'Diagnostic Blind Spots' : '面试盲区诊断'}
         </h3>
         <div className="grid gap-4 md:grid-cols-2 print:grid-cols-1">
           {report.blindSpots.map((spot) => (
@@ -996,7 +1004,7 @@ export function DiagnosticReportView({
                         : 'border-white/[0.12] bg-white/[0.04] text-zinc-300'
                   }`}
                 >
-                  {SEVERITY_LABELS[spot.severity]}
+                  {isEn ? SEVERITY_LABELS_EN[spot.severity] : SEVERITY_LABELS[spot.severity]}
                 </span>
               </div>
               <p className="mb-2 break-all rounded-md border border-white/[0.08] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-[11px] text-blue-400">
@@ -1005,7 +1013,8 @@ export function DiagnosticReportView({
               </p>
               <p className="break-words text-xs leading-relaxed text-zinc-300">{spot.analysis}</p>
               <p className="mt-2 break-words text-xs leading-relaxed text-emerald-300/90">
-                建议：{spot.suggestion}
+                {isEn ? 'Suggestion: ' : '建议：'}
+                {spot.suggestion}
               </p>
             </div>
           ))}
@@ -1016,7 +1025,7 @@ export function DiagnosticReportView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-base font-medium text-zinc-100">
             <Sparkles className="h-4 w-4 text-zinc-400" />
-            简历 STAR 改写
+            {isEn ? 'Resume STAR Rewrites' : '简历 STAR 改写'}
           </h3>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <button
@@ -1333,7 +1342,7 @@ export function DiagnosticReportView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-base font-medium text-zinc-100">
               <MessageSquareText className="h-4 w-4 text-zinc-400" />
-              逐轮复盘对照
+              {isEn ? 'Round-by-Round Review' : '逐轮复盘对照'}
             </h3>
             {!readOnly && apiBaseUrl && weakestTurnIndex !== null && (
               <button

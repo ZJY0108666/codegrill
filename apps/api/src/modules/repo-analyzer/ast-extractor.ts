@@ -135,6 +135,26 @@ function extractTypeScriptOrJsSymbols(
       continue;
     }
 
+    if (ts.isExportDeclaration(statement) && statement.moduleSpecifier && !statement.isTypeOnly) {
+      const span = getLineSpan(sourceFile, statement);
+      const spec = ts.isStringLiteral(statement.moduleSpecifier)
+        ? statement.moduleSpecifier.text
+        : statement.moduleSpecifier.getText(sourceFile);
+      const exportName =
+        statement.exportClause && ts.isNamedExports(statement.exportClause)
+          ? statement.exportClause.elements.map((el) => el.name.text).slice(0, 3).join(',')
+          : `reexport:${spec.replace(/^\.\//, '')}`;
+      pushSymbol({
+        name: exportName,
+        kind: 'const',
+        signature: compactSignature(getHeaderLine(content, span.startLine - 1)),
+        startLine: span.startLine,
+        endLine: span.endLine,
+        exported: true,
+      });
+      continue;
+    }
+
     if (ts.isVariableStatement(statement)) {
       const exported = hasExportModifier(statement);
       for (const decl of statement.declarationList.declarations) {

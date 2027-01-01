@@ -87,6 +87,43 @@ function delayMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function clampChallengePayload(rawObj: unknown): Record<string, unknown> {
+  if (typeof rawObj !== 'object' || rawObj === null || Array.isArray(rawObj)) {
+    return {};
+  }
+  const obj: Record<string, unknown> = { ...(rawObj as Record<string, unknown>) };
+  if (typeof obj.title === 'string') obj.title = obj.title.trim().slice(0, 80);
+  if (typeof obj.description === 'string') obj.description = obj.description.trim().slice(0, 900);
+  if (typeof obj.hint === 'string') obj.hint = obj.hint.trim().slice(0, 240);
+  if (Array.isArray(obj.checklist)) {
+    obj.checklist = obj.checklist
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .slice(0, 5)
+      .map((item) => item.trim().slice(0, 220));
+  }
+  if (typeof obj.starterCode === 'string') obj.starterCode = obj.starterCode.slice(0, 4_000);
+  if (typeof obj.referenceSolution === 'string') {
+    obj.referenceSolution = obj.referenceSolution.slice(0, 4_000);
+  }
+  return obj;
+}
+
+function resolveQuestionTier(
+  session: InterviewSessionState,
+  turnIndex: number,
+  attempt: number,
+): 'fast' | 'strong' {
+  if (attempt > 0) return 'fast';
+  const configured = (process.env.LLM_QUESTION_TIER ?? 'auto').trim().toLowerCase();
+  if (configured === 'strong') return 'strong';
+  if (configured === 'fast') return 'fast';
+  const bp = session.blueprint?.find((item) => item.turnIndex === turnIndex);
+  if (bp?.roundKind === 'stress_test' || session.strictness === 'pressure') {
+    return 'strong';
+  }
+  return 'fast';
+}
+
 function extractInterviewerReaction(questionText: string): string | undefined {
   const parts = questionText
     .trim()
@@ -653,56 +690,99 @@ export class InterviewService {
           const messages = buildChallengeMessages(session, targetTurn);
           const res = await this.llmClient.generateJson(messages, 'fast', 35_000);
           tokensUsed = res.tokensUsed;
-          const rawObj = extractJsonObject(res.rawJson);
+          const rawObj = clampChallengePayload(extractJsonObject(res.rawJson));
           const validated = SandboxCodeChallengeSchema.safeParse({
-            ...(typeof rawObj === 'object' && rawObj !== null ? rawObj : {}),
+            ...rawObj,
             mode: 'sandbox',
             language: resolvedLang,
           });
-          challenge = validated.success
-            ? { ...validated.data, mode: 'sandbox', language: resolvedLang, source: 'llm' }
-            : pickBankChallenge(
+          if (validated.success) {
+            challenge = {
+              ...validated.data,
+              mode: 'sandbox',
+              language: resolvedLang,
+              source: 'llm',
+            };
+          } else {
+            const reason =
+              validated.error.issues[0]?.message ?? 'AI 定制题格式校验未通过';
+            challenge = {
+              ...pickBankChallenge(
                 targetTurn.evidence.filePath,
                 targetTurn.evidence.symbolName,
                 targetTurn.intent,
                 resolvedLang,
-              );
-        } catch {
-          challenge = pickBankChallenge(
-            targetTurn.evidence.filePath,
-            targetTurn.evidence.symbolName,
-            targetTurn.intent,
-            resolvedLang,
-          );
+              ),
+              fallbackReason: (
+                session.companyStyle === 'faang_en'
+                  ? `AI challenge fell back to built-in bank (${reason}).`
+                  : `AI 出题格式未通过校验，已自动切至内置题库（${reason}）。`
+              ).slice(0, 240),
+            };
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : 'timeout';
+          challenge = {
+            ...pickBankChallenge(
+              targetTurn.evidence.filePath,
+              targetTurn.evidence.symbolName,
+              targetTurn.intent,
+              resolvedLang,
+            ),
+            fallbackReason: (
+              session.companyStyle === 'faang_en'
+                ? `AI challenge generation timed out or failed (${reason}); switched to built-in bank.`
+                : `AI 定制出题超时或暂不可用，已自动切至内置题库。`
+            ).slice(0, 240),
+          };
         }
       }
     } else if (preferBank || this.llmClient.getMode() === 'mock') {
-      challenge = buildNativeReviewChallenge(resolvedLang, targetTurn);
+      challenge = buildNativeReviewChallenge(resolvedLang, targetTurn, session.companyStyle);
     } else {
       try {
         const messages = buildCodeReviewChallengeMessages(session, targetTurn, resolvedLang);
         const res = await this.llmClient.generateJson(messages, 'fast', 35_000);
         tokensUsed = res.tokensUsed;
-        const rawObj = extractJsonObject(res.rawJson);
+        const rawObj = clampChallengePayload(extractJsonObject(res.rawJson));
         const validated = ReviewCodeChallengeSchema.safeParse({
-          ...(typeof rawObj === 'object' && rawObj !== null ? rawObj : {}),
+          ...rawObj,
           mode: 'review',
           language: resolvedLang,
           filePath: targetTurn.evidence.filePath,
           symbolName: targetTurn.evidence.symbolName,
         });
-        challenge = validated.success
-          ? {
-              ...validated.data,
-              mode: 'review',
-              language: resolvedLang,
-              filePath: targetTurn.evidence.filePath,
-              symbolName: targetTurn.evidence.symbolName,
-              source: 'llm',
-            }
-          : buildNativeReviewChallenge(resolvedLang, targetTurn);
-      } catch {
-        challenge = buildNativeReviewChallenge(resolvedLang, targetTurn);
+        if (validated.success) {
+          challenge = {
+            ...validated.data,
+            mode: 'review',
+            language: resolvedLang,
+            filePath: targetTurn.evidence.filePath,
+            symbolName: targetTurn.evidence.symbolName,
+            source: 'llm',
+          };
+        } else {
+          const reason =
+            validated.error.issues[0]?.message ?? 'AI 重构题格式校验未通过';
+          challenge = {
+            ...buildNativeReviewChallenge(resolvedLang, targetTurn, session.companyStyle),
+            fallbackReason: (
+              session.companyStyle === 'faang_en'
+                ? `AI challenge fell back to source template (${reason}).`
+                : `AI 定制题格式未通过校验，已自动切至源码加固模板（${reason}）。`
+            ).slice(0, 240),
+          };
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'timeout';
+        challenge = {
+          ...buildNativeReviewChallenge(resolvedLang, targetTurn, session.companyStyle),
+          fallbackReason: (
+            session.companyStyle === 'faang_en'
+              ? `AI challenge generation timed out or failed (${reason}); switched to source template.`
+              : `AI 定制题超时或暂不可用，已自动切至源码加固模板。`
+          ).slice(0, 240),
+        };
       }
     }
 
@@ -766,10 +846,11 @@ export class InterviewService {
         : buildNativeReviewChallenge(
             isJsSandboxLanguage(resolvedLang) ? 'other' : resolvedLang,
             targetTurn,
+            session.companyStyle,
           );
 
     if (this.llmClient.getMode() === 'mock') {
-      return buildHeuristicCodeReview(reviewChallenge, parsed.data.code);
+      return buildHeuristicCodeReview(reviewChallenge, parsed.data.code, session.companyStyle);
     }
 
     let tokensUsed = 0;
@@ -787,9 +868,9 @@ export class InterviewService {
       const validated = CodeChallengeReviewResultSchema.safeParse(rawObj);
       result = validated.success
         ? { ...validated.data, source: 'llm' }
-        : buildHeuristicCodeReview(reviewChallenge, parsed.data.code);
+        : buildHeuristicCodeReview(reviewChallenge, parsed.data.code, session.companyStyle);
     } catch {
-      result = buildHeuristicCodeReview(reviewChallenge, parsed.data.code);
+      result = buildHeuristicCodeReview(reviewChallenge, parsed.data.code, session.companyStyle);
     }
 
     if (tokensUsed > 0) {
@@ -1051,7 +1132,10 @@ export class InterviewService {
             ? '全部轮次已完成，正在汇总诊断报告与简历 STAR 改写…'
             : '全部轮次已完成，正在汇总盲区诊断与简历 STAR 改写报告…',
       });
-      const { report, tokensUsed } = await this.generateReportWithVerification(session);
+      const { report, tokensUsed } = await this.generateReportWithVerification(
+        session,
+        (message) => onEvent?.({ type: 'stage', stage: 'generating_report', message }),
+      );
       session.report = report;
       session.reportMarkdown = formatReportMarkdown(session, report);
       session.status = 'COMPLETED';
@@ -1148,11 +1232,21 @@ export class InterviewService {
         }
       }
       options?.onVerifying?.();
-      const { codeSnippet, codeSlice } = this.attachSlice(session, mockQ.evidence);
+      const matchedMockFile = session.repoAnalysis.indexedFiles.find(
+        (f) => f.path === mockQ.evidence.filePath,
+      );
+      const narrowedMockEvidence = narrowEvidenceWindow(
+        mockQ.evidence,
+        matchedMockFile,
+        mockQ.question,
+        60,
+      );
+      const { codeSnippet, codeSlice } = this.attachSlice(session, narrowedMockEvidence);
       const reaction = extractInterviewerReaction(mockQ.question);
       return {
         turn: {
           ...mockQ,
+          evidence: narrowedMockEvidence,
           codeSnippet,
           codeSlice,
           isFollowUp: mode === 'follow_up',
@@ -1178,7 +1272,7 @@ export class InterviewService {
       }
 
       try {
-        const modelTier = attempt === 0 ? 'strong' : 'fast';
+        const modelTier = resolveQuestionTier(session, turnIndex, attempt);
         let rawObj: unknown;
         let emittedText = '';
 
@@ -1337,6 +1431,7 @@ export class InterviewService {
 
   async generateReportWithVerification(
     session: InterviewSessionState,
+    onStage?: (message: string) => void,
   ): Promise<{ report: DiagnosticReport; tokensUsed: number }> {
     if (this.llmClient.getMode() === 'mock') {
       return {
@@ -1345,12 +1440,34 @@ export class InterviewService {
       };
     }
 
+    const isEn = session.companyStyle === 'faang_en';
     // Core scoring (strong model) and STAR rewriting (fast model) are independent, so they
     // run in parallel: total latency becomes max(core, star) instead of their sum.
-    const [core, stars] = await Promise.all([
-      this.generateReportCore(session),
-      this.generateReportStars(session),
-    ]);
+    let coreDone = false;
+    let starsDone = false;
+    const corePromise = this.generateReportCore(session).then((result) => {
+      coreDone = true;
+      if (!starsDone) {
+        onStage?.(
+          isEn
+            ? 'Core scoring complete; finalizing STAR resume bullets…'
+            : '五维盲区评估已完成，正在收尾中英文 STAR 简历改写…',
+        );
+      }
+      return result;
+    });
+    const starsPromise = this.generateReportStars(session).then((result) => {
+      starsDone = true;
+      if (!coreDone) {
+        onStage?.(
+          isEn
+            ? 'STAR rewrites ready; finalizing deep blind-spot scoring…'
+            : 'STAR 简历改写已就绪，正在完成深度评分与证据校验…',
+        );
+      }
+      return result;
+    });
+    const [core, stars] = await Promise.all([corePromise, starsPromise]);
 
     const tokensUsed = core.tokensUsed + stars.tokensUsed;
     if (core.part && stars.part) {

@@ -193,4 +193,18 @@ describe('ast-extractor', () => {
     expect(emptyCatch.riskTags).toContain('empty-catch');
     expect(emptyCatch.riskScore).toBeGreaterThanOrEqual(4);
   });
+
+  it('extracts non-type-only TypeScript re-export declarations', () => {
+    const barrelCode = [
+      "export * from './core';",
+      "export { helper, createStore } from './store';",
+      "export type { StoreOptions } from './types';",
+    ].join('\n');
+
+    const symbols = extractSymbols('src/index.ts', 'typescript', barrelCode);
+    expect(symbols.length).toBeGreaterThanOrEqual(2);
+    expect(symbols.some((s) => s.signature.includes('./core'))).toBe(true);
+    expect(symbols.some((s) => s.signature.includes('./store'))).toBe(true);
+    expect(symbols.some((s) => s.signature.includes('./types'))).toBe(false);
+  });
 });

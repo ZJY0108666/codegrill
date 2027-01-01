@@ -173,4 +173,27 @@ describe('challenge-bank', () => {
     expect(rustWithUnwrap.verdict).toBe('partial');
     expect(rustWithUnwrap.lineNotes.some((n) => n.comment.includes('.unwrap()'))).toBe(true);
   });
+
+  it('produces English-only native review challenges and heuristic reviews for faang_en', () => {
+    const pyChallenge = buildNativeReviewChallenge(
+      'python',
+      makeTurn('app/router.py', 'dispatch', 'def dispatch(req):\n    return req'),
+      'faang_en',
+    );
+    expect(pyChallenge.title).not.toMatch(/[\u4e00-\u9fa5]/);
+    expect(pyChallenge.description).not.toMatch(/[\u4e00-\u9fa5]/);
+    expect(pyChallenge.checklist.every((c) => !/[\u4e00-\u9fa5]/.test(c))).toBe(true);
+    expect(pyChallenge.hint).not.toMatch(/[\u4e00-\u9fa5]/);
+
+    const review = buildHeuristicCodeReview(
+      pyChallenge,
+      'def dispatch(req: dict) -> dict:\n    if req is None:\n        raise ValueError("missing")\n    return req\n',
+      'faang_en',
+    );
+    expect(review.verdict).toBe('pass');
+    expect(review.summary).not.toMatch(/[\u4e00-\u9fa5]/);
+    expect(review.checks.every((c) => !/[\u4e00-\u9fa5]/.test(c.label) && !/[\u4e00-\u9fa5]/.test(c.detail))).toBe(true);
+    expect(review.lineNotes.every((n) => !/[\u4e00-\u9fa5]/.test(n.comment))).toBe(true);
+    expect(review.improvements.every((t) => !/[\u4e00-\u9fa5]/.test(t))).toBe(true);
+  });
 });

@@ -150,8 +150,8 @@ export class TwoStageQuestionStreamParser {
 
         const trimmedBefore =
           this.emittedQuestion.length === 0
-            ? before.replace(/\r?\n$/, '').trimStart()
-            : before.replace(/\r?\n$/, '');
+            ? before.trim()
+            : before.replace(/[ \t\r\n]+$/, '');
         this.emit(trimmedBefore);
 
         this.metaBuffer = this.pending.slice(delimIdx + this.delimiter.length);
@@ -180,8 +180,16 @@ export class TwoStageQuestionStreamParser {
     const safeLen = this.pending.length - this.holdBackLength;
     if (safeLen <= 0) return;
 
-    const rawSlice = this.pending.slice(0, safeLen);
-    this.pending = this.pending.slice(safeLen);
+    let emitLen = safeLen;
+    if (this.pending.length <= this.holdBackLength + 64) {
+      while (emitLen > 0 && /[ \t\r\n]/.test(this.pending[emitLen - 1]!)) {
+        emitLen -= 1;
+      }
+    }
+    if (emitLen <= 0) return;
+
+    const rawSlice = this.pending.slice(0, emitLen);
+    this.pending = this.pending.slice(emitLen);
 
     const toEmit = this.emittedQuestion.length === 0 ? rawSlice.trimStart() : rawSlice;
     this.emit(toEmit);

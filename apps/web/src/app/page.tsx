@@ -296,6 +296,7 @@ export default function HomePage() {
                   : null,
                 500,
                 '解析仓库',
+                snapshot.error?.details,
               ),
             );
             return 'failed';
@@ -361,6 +362,7 @@ export default function HomePage() {
                   { code: evt.code as ApiErrorPayload['code'], message: evt.message },
                   500,
                   '解析仓库',
+                  evt.details,
                 ),
               );
               return 'failed';
@@ -496,7 +498,9 @@ export default function HomePage() {
         const errBody = (await createRes.json().catch(() => null)) as ApiErrorPayload | null;
         setStatus('error');
         setErrorRetryable(createRes.status >= 500 || createRes.status === 429);
-        setErrorMessage(formatApiError(errBody, createRes.status, '创建面试任务'));
+        setErrorMessage(
+          formatApiError(errBody, createRes.status, '创建面试任务', errBody?.details),
+        );
         return;
       }
 
@@ -571,7 +575,9 @@ export default function HomePage() {
         const errBody = (await response.json().catch(() => null)) as ApiErrorPayload | null;
         setStatus('error');
         setErrorRetryable(response.status >= 500 || response.status === 429);
-        setErrorMessage(formatApiError(errBody, response.status, '预览代码索引'));
+        setErrorMessage(
+          formatApiError(errBody, response.status, '预览代码索引', errBody?.details),
+        );
         return;
       }
 

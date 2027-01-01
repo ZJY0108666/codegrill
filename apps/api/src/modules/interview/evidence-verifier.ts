@@ -42,13 +42,14 @@ export function buildCodeSlice(params: {
   const totalLines = Math.max(1, allLines.length);
 
   const highlightStart = Math.max(1, Math.min(params.startLine, totalLines));
-  const highlightEnd = Math.max(highlightStart, Math.min(params.endLine, totalLines));
+  const rawHighlightEnd = Math.max(highlightStart, Math.min(params.endLine, totalLines));
 
   const windowStart = Math.max(1, highlightStart - contextLines);
-  let windowEnd = Math.min(totalLines, highlightEnd + contextLines);
+  let windowEnd = Math.min(totalLines, rawHighlightEnd + contextLines);
   if (windowEnd - windowStart + 1 > MAX_SLICE_LINES) {
     windowEnd = windowStart + MAX_SLICE_LINES - 1;
   }
+  const highlightEnd = Math.max(highlightStart, Math.min(rawHighlightEnd, windowEnd));
 
   const lines = [];
   for (let ln = windowStart; ln <= windowEnd; ln += 1) {

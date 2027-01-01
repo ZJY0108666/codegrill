@@ -16,6 +16,7 @@ export const ApiEnvSchema = z.object({
   LLM_API_KEY: optionalNonEmpty,
   LLM_FAST_MODEL: z.string().min(1).default('deepseek-chat'),
   LLM_STRONG_MODEL: z.string().min(1).default('deepseek-reasoner'),
+  LLM_QUESTION_TIER: z.enum(['auto', 'fast', 'strong']).default('auto'),
   RATE_LIMIT_DAILY_IP: z.coerce.number().int().positive().default(5),
   RATE_LIMIT_DAILY_GLOBAL: z.coerce.number().int().positive().default(200),
   DAILY_TOKEN_BUDGET_ALERT: z.coerce.number().int().positive().default(500_000),

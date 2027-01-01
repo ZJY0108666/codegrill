@@ -46,4 +46,20 @@ describe('file-scorer', () => {
     );
     expect(selected[0]?.path).toBe('lib/application.js');
   });
+
+  it('penalizes pure type definition files below executable logic files', () => {
+    const selected = scoreAndSelectFiles(
+      [
+        { path: 'src/types.ts', sizeBytes: 4_000, language: 'typescript' },
+        { path: 'src/cache.ts', sizeBytes: 4_000, language: 'typescript' },
+      ],
+      '负责缓存架构设计与性能优化。',
+      'backend',
+      2,
+    );
+    expect(selected[0]?.path).toBe('src/cache.ts');
+    expect(selected.find((f) => f.path === 'src/types.ts')?.scoreReasons).toContain(
+      'penalty:type-def',
+    );
+  });
 });

@@ -53,6 +53,7 @@ import {
   pruneExpiredDrafts,
   saveTurnDraft,
 } from '../lib/draft-storage';
+import { getClientHeaders } from '../lib/client-id';
 import { formatApiError, formatNetworkError } from '../lib/error-messages';
 import { resolveEditorLanguage } from '../lib/code-editor-lang';
 import { getWorkspaceVisibility, isRoundZeroPending } from '../lib/interview-mode';
@@ -496,7 +497,7 @@ export function InterviewWorkspace({
     try {
       const res = await fetch(
         `${apiBaseUrl}/api/interviews/${encodeURIComponent(session.id)}/turns/${activeTurn.turnIndex}/hint`,
-        { method: 'POST' },
+        { method: 'POST', headers: getClientHeaders() },
       );
       if (!res.ok) {
         setHintsByTurn((prev) => ({
@@ -657,7 +658,7 @@ export function InterviewWorkspace({
     try {
       const response = await fetch(`${apiBaseUrl}/api/interviews/${session.id}/intro-stream`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
         body: JSON.stringify(payload.data),
       });
 
@@ -730,7 +731,7 @@ export function InterviewWorkspace({
     try {
       const response = await fetch(`${apiBaseUrl}/api/interviews/${session.id}/answer-stream`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
         body: JSON.stringify(parsed.data),
       });
 
@@ -801,6 +802,7 @@ export function InterviewWorkspace({
     try {
       const response = await fetch(`${apiBaseUrl}/api/interviews/${session.id}/finish`, {
         method: 'POST',
+        headers: getClientHeaders(),
       });
       if (!response.ok) {
         const errBody = (await response.json().catch(() => null)) as ApiErrorPayload | null;

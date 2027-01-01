@@ -9,6 +9,7 @@ import { DiagnosticReportView } from '../../../components/DiagnosticReportView';
 import { InterviewWorkspace } from '../../../components/InterviewWorkspace';
 import { WorkspaceSkeleton } from '../../../components/Skeletons';
 import { API_BASE_URL } from '../../../lib/api-base';
+import { getClientHeaders } from '../../../lib/client-id';
 import { formatApiError, formatNetworkError } from '../../../lib/error-messages';
 
 export default function SessionPage() {
@@ -31,7 +32,10 @@ export default function SessionPage() {
       setErrorMessage('');
       setErrorStatus(null);
       try {
-        const response = await fetch(`${API_BASE_URL}/api/interviews/${encodeURIComponent(sessionId)}`);
+        const response = await fetch(
+          `${API_BASE_URL}/api/interviews/${encodeURIComponent(sessionId)}`,
+          { headers: getClientHeaders() },
+        );
         if (!response.ok) {
           const err = (await response.json().catch(() => null)) as ApiErrorPayload | null;
           if (!active) return;

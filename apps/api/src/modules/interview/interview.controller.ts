@@ -28,6 +28,7 @@ import {
 } from '@codegrill/shared';
 import { parseOptionalGitHubPat } from '../../common/secret-redactor';
 import { RateLimitGuard } from '../rate-limit/rate-limit.guard';
+import { SessionActionRateLimitGuard } from '../rate-limit/session-action-rate-limit.guard';
 import { RepoAnalyzerError } from '../repo-analyzer/repo-analyzer.errors';
 import { InterviewJobService } from './interview-job.service';
 import { InterviewService } from './interview.service';
@@ -151,7 +152,7 @@ export class InterviewController {
 
       if (cached?.status === 'completed' && cached.sessionId) {
         try {
-          const session = await this.interviewService.getSession(cached.sessionId);
+          const session = await this.interviewService.getSessionUnchecked(cached.sessionId);
           writeSseEvent(res, {
             type: 'job_completed',
             sessionId: cached.sessionId,
@@ -210,9 +211,12 @@ export class InterviewController {
   }
 
   @Get(':id')
-  async getOne(@Param('id') id: string): Promise<InterviewSessionState> {
+  async getOne(
+    @Param('id') id: string,
+    @Headers('x-codegrill-client-id') clientId?: string,
+  ): Promise<InterviewSessionState> {
     try {
-      return await this.interviewService.getSession(id);
+      return await this.interviewService.getSession(id, hashClientId(clientId));
     } catch (error) {
       throw toHttpException(error);
     }
@@ -238,23 +242,27 @@ export class InterviewController {
   }
 
   @Post(':id/intro')
+  @UseGuards(SessionActionRateLimitGuard)
   @HttpCode(200)
   async submitIntro(
     @Param('id') id: string,
     @Body() body: unknown,
+    @Headers('x-codegrill-client-id') clientId?: string,
   ): Promise<InterviewSessionState> {
     try {
-      return await this.interviewService.submitIntroPitch(id, body);
+      return await this.interviewService.submitIntroPitch(id, body, hashClientId(clientId));
     } catch (error) {
       throw toHttpException(error);
     }
   }
 
   @Post(':id/intro-stream')
+  @UseGuards(SessionActionRateLimitGuard)
   @HttpCode(200)
   async submitIntroStream(
     @Param('id') id: string,
     @Body() body: unknown,
+    @Headers('x-codegrill-client-id') clientId: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -279,6 +287,7 @@ export class InterviewController {
           writeSseEvent(res, evt);
         },
         abortController.signal,
+        hashClientId(clientId),
       );
 
       if (abortController.signal.aborted) return;
@@ -307,88 +316,123 @@ export class InterviewController {
   }
 
   @Post(':id/answer')
+  @UseGuards(SessionActionRateLimitGuard)
   @HttpCode(200)
   async answer(
     @Param('id') id: string,
     @Body() body: unknown,
+    @Headers('x-codegrill-client-id') clientId?: string,
   ): Promise<InterviewSessionState> {
     try {
-      return await this.interviewService.submitAnswer(id, body);
+      return await this.interviewService.submitAnswer(id, body, hashClientId(clientId));
     } catch (error) {
       throw toHttpException(error);
     }
   }
 
   @Post(':id/finish')
+  @UseGuards(SessionActionRateLimitGuard)
   @HttpCode(200)
-  async finishEarly(@Param('id') id: string): Promise<InterviewSessionState> {
+  async finishEarly(
+    @Param('id') id: string,
+    @Headers('x-codegrill-client-id') clientId?: string,
+  ): Promise<InterviewSessionState> {
     try {
-      return await this.interviewService.finishSessionEarly(id);
+      return await this.interviewService.finishSessionEarly(id, hashClientId(clientId));
     } catch (error) {
       throw toHttpException(error);
     }
   }
 
   @Post(':id/turns/:turnIndex/retry')
+  @UseGuards(SessionActionRateLimitGuard)
   @HttpCode(200)
   async retryTurnPractice(
     @Param('id') id: string,
     @Param('turnIndex') turnIndex: string,
     @Body() body: unknown,
+    @Headers('x-codegrill-client-id') clientId?: string,
   ): Promise<RetryTurnPracticeResponse> {
     try {
-      return await this.interviewService.retryTurnPractice(id, Number(turnIndex), body);
+      return await this.interviewService.retryTurnPractice(
+        id,
+        Number(turnIndex),
+        body,
+        hashClientId(clientId),
+      );
     } catch (error) {
       throw toHttpException(error);
     }
   }
 
   @Post(':id/turns/:turnIndex/challenge')
+  @UseGuards(SessionActionRateLimitGuard)
   @HttpCode(200)
   async generateChallenge(
     @Param('id') id: string,
     @Param('turnIndex') turnIndex: string,
     @Body() body: unknown,
+    @Headers('x-codegrill-client-id') clientId?: string,
   ): Promise<CodeChallenge> {
     try {
-      return await this.interviewService.generateTurnChallenge(id, Number(turnIndex), body);
+      return await this.interviewService.generateTurnChallenge(
+        id,
+        Number(turnIndex),
+        body,
+        hashClientId(clientId),
+      );
     } catch (error) {
       throw toHttpException(error);
     }
   }
 
   @Post(':id/turns/:turnIndex/challenge/review')
+  @UseGuards(SessionActionRateLimitGuard)
   @HttpCode(200)
   async reviewChallenge(
     @Param('id') id: string,
     @Param('turnIndex') turnIndex: string,
     @Body() body: unknown,
+    @Headers('x-codegrill-client-id') clientId?: string,
   ): Promise<CodeChallengeReviewResult> {
     try {
-      return await this.interviewService.reviewTurnChallenge(id, Number(turnIndex), body);
+      return await this.interviewService.reviewTurnChallenge(
+        id,
+        Number(turnIndex),
+        body,
+        hashClientId(clientId),
+      );
     } catch (error) {
       throw toHttpException(error);
     }
   }
 
   @Post(':id/turns/:turnIndex/hint')
+  @UseGuards(SessionActionRateLimitGuard)
   @HttpCode(200)
   async getTurnHints(
     @Param('id') id: string,
     @Param('turnIndex') turnIndex: string,
+    @Headers('x-codegrill-client-id') clientId?: string,
   ): Promise<TurnHintResponse> {
     try {
-      return await this.interviewService.getTurnHints(id, Number(turnIndex));
+      return await this.interviewService.getTurnHints(
+        id,
+        Number(turnIndex),
+        hashClientId(clientId),
+      );
     } catch (error) {
       throw toHttpException(error);
     }
   }
 
   @Post(':id/answer-stream')
+  @UseGuards(SessionActionRateLimitGuard)
   @HttpCode(200)
   async answerStream(
     @Param('id') id: string,
     @Body() body: unknown,
+    @Headers('x-codegrill-client-id') clientId: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -413,6 +457,7 @@ export class InterviewController {
           writeSseEvent(res, evt);
         },
         abortController.signal,
+        hashClientId(clientId),
       );
 
       if (abortController.signal.aborted) return;
@@ -446,12 +491,16 @@ export class InterviewController {
   }
 
   @Get(':id/report.md')
-  async getReportMarkdown(@Param('id') id: string, @Res() res: Response): Promise<void> {
+  async getReportMarkdown(
+    @Param('id') id: string,
+    @Headers('x-codegrill-client-id') clientId: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
     try {
-      const session = await this.interviewService.getSession(id);
+      const session = await this.interviewService.getSession(id, hashClientId(clientId));
       if (!session.reportMarkdown) {
         throw new RepoAnalyzerError(
-          ErrorCode.INTERNAL_ERROR,
+          ErrorCode.SESSION_INVALID_STATE,
           '诊断报告尚未生成，请先完成全部追问。',
           409,
         );
@@ -461,10 +510,9 @@ export class InterviewController {
         'Content-Disposition',
         `attachment; filename="codegrill-${session.owner}-${session.repo}.md"`,
       );
-      res.send(session.reportMarkdown);
+      return session.reportMarkdown;
     } catch (error) {
-      const httpErr = toHttpException(error);
-      res.status(httpErr.getStatus()).json(httpErr.getResponse());
+      throw toHttpException(error);
     }
   }
 }

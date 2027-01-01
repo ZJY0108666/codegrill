@@ -8,7 +8,11 @@ import type {
 import type { RepoCacheService } from '../../repo-analyzer/repo-cache.service';
 import { InterviewJobService, jobCacheKey } from '../interview-job.service';
 import type { InterviewService } from '../interview.service';
-import { SessionStoreService, hashClientId } from '../session-store.service';
+import {
+  SessionStoreService,
+  extractPrismaErrorInfo,
+  hashClientId,
+} from '../session-store.service';
 
 function makeSession(id: string, repo: string, score?: number): InterviewSessionState {
   const now = new Date().toISOString();
@@ -202,6 +206,67 @@ describe('SessionStoreService', () => {
     expect(await store.deleteByClient('del-1', c1)).toBe(true);
     expect(await store.get('del-1')).toBeNull();
     expect(deleteManyMock).toHaveBeenCalledWith({ where: { id: 'del-1', clientIdHash: c1 } });
+  });
+
+  it('extracts root-cause line from verbose Prisma errors and redacts connection URLs', () => {
+    const verbose = new Error(
+      [
+        'Invalid `prisma.interviewSession.findMany()` invocation in',
+        'C:\\app\\session-store.service.ts:382:48',
+        '',
+        '  379',
+        '  380 if (this.canAttemptPrisma()) {',
+        '→ 381   const rows = await this.prisma.interviewSession.findMany(',
+        "Can't reach database server at postgres://user:pass@localhost:5432/codegrill",
+      ].join('\n'),
+    );
+    const info = extractPrismaErrorInfo(verbose);
+    expect(info.message).toContain("Can't reach database server at postgresql://[REDACTED]");
+    expect(info.message).not.toContain('pass');
+  });
+
+  it('returns owner hash from getWithOwner and backs off exponentially on repeated circuit opens', async () => {
+    let clock = 1_700_000_000_000;
+    const findUnique = vi.fn().mockResolvedValue(null);
+    const createMock = vi.fn().mockRejectedValue(new Error('ECONNREFUSED'));
+    const prismaMock = {
+      interviewSession: {
+        create: createMock,
+        findUnique,
+      },
+      $queryRawUnsafe: vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED')),
+    } as unknown as PrismaClient;
+
+    const store = SessionStoreService.createForTesting({
+      prisma: prismaMock,
+      now: () => clock,
+      failureThreshold: 1,
+      cooldownMs: 30_000,
+    });
+
+    const ownerHash = hashClientId('owner-abc-123456')!;
+    await store.create(makeSession('own-1', 'repo-a'), ownerHash);
+    const found = await store.getWithOwner('own-1');
+    expect(found?.clientIdHash).toBe(ownerHash);
+    expect(store.getStorageStatus().mode).toBe('memory_fallback');
+
+    // First cooldown is 30s; second open doubles to 60s.
+    clock += 30_000;
+    await store.create(makeSession('own-2', 'repo-b'), ownerHash);
+    const secondRetryAt = Date.parse(store.getStorageStatus().retryAt!);
+    expect(secondRetryAt - clock).toBe(60_000);
+
+    // Startup probe immediately marks storage unhealthy when DB is down.
+    const probeStore = SessionStoreService.createForTesting({
+      prisma: prismaMock,
+      now: () => clock,
+      failureThreshold: 3,
+      cooldownMs: 30_000,
+    });
+    probeStore.onModuleInit();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(probeStore.getStorageStatus().mode).toBe('memory_fallback');
+    expect(probeStore.getStorageStatus().healthy).toBe(false);
   });
 });
 

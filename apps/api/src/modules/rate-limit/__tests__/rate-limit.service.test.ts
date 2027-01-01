@@ -116,4 +116,43 @@ describe('RateLimitService', () => {
     expect(closed.allowed).toBe(false);
     expect(closed.failClosed).toBe(true);
   });
+
+  it('uses atomic Lua eval when available, supports 24x session action quota, and bounds memory counters', async () => {
+    const evalMock = vi.fn().mockResolvedValue(1);
+    const client: AtomicCounterClient = {
+      incr: vi.fn().mockResolvedValue(1),
+      expire: vi.fn().mockResolvedValue(1),
+      eval: evalMock,
+      quit: vi.fn().mockResolvedValue('OK'),
+    };
+    const redisService = RateLimitService.createForTesting({
+      nodeEnv: 'production',
+      dailyIpLimit: 1,
+      dailyGlobalLimit: 10,
+      client,
+    });
+
+    const actionRes = await redisService.consumeSessionActionQuota('203.0.113.8');
+    expect(actionRes.allowed).toBe(true);
+    expect(evalMock).toHaveBeenCalledTimes(2);
+    expect(client.incr).not.toHaveBeenCalled();
+
+    const memService = RateLimitService.createForTesting({
+      nodeEnv: 'test',
+      dailyIpLimit: 1,
+      dailyGlobalLimit: 100,
+    });
+    for (let i = 0; i < 24; i += 1) {
+      expect((await memService.consumeSessionActionQuota('203.0.113.7')).allowed).toBe(true);
+    }
+    const blocked = await memService.consumeSessionActionQuota('203.0.113.7');
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.reason).toContain('面试交互');
+
+    const mapRef = (memService as unknown as { memoryCounters: Map<string, unknown> }).memoryCounters;
+    for (let i = 0; i < 10_010; i += 1) {
+      (memService as unknown as { memoryIncr: (k: string) => number }).memoryIncr(`k-${i}`);
+    }
+    expect(mapRef.size).toBeLessThanOrEqual(10_000);
+  });
 });

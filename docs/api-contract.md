@@ -9,7 +9,7 @@ All JSON request bodies are limited to **64 KB** (`app.useBodyParser('json', { l
 | Header | Direction | Description |
 |---|---|---|
 | `Content-Type` | Request / Response | `application/json` for REST, `text/event-stream; charset=utf-8` for SSE, `text/markdown; charset=utf-8` for report export. |
-| `x-codegrill-client-id` | Request (optional) | Anonymous browser client identifier; SHA-256 hashed server-side before persistence, listing (`GET /api/interviews`), or deletion (`DELETE /api/interviews/:id`). |
+| `x-codegrill-client-id` | Request (optional) | Anonymous browser client identifier; SHA-256 hashed server-side before persistence, listing (`GET /api/interviews`), ownership enforcement on `/api/interviews/:id...`, and deletion (`DELETE /api/interviews/:id`). Public `/api/share/:id` reports omit this check. |
 | `x-github-token` | Request (optional) | Ephemeral read-only GitHub Fine-grained PAT for analyzing private repositories. Held strictly in request memory, **never logged or persisted**, never echoed in error messages, and bypasses shared `RepoCacheService`. |
 | `x-request-id` | Request / Response | Distributed trace ID echoed back on every response and included in error envelopes. |
 | `x-forwarded-for` / `x-real-ip` | Request (proxy) | Used by rate-limit guards to compute SHA-256 IP bucket hashes (raw IP is never stored). |
@@ -47,19 +47,23 @@ All non-2xx REST responses return `ApiErrorPayload`:
 | `GITHUB_RATE_LIMITED` | `429` / `503` | Upstream GitHub API quota exhausted. |
 | `QUOTA_EXCEEDED` | `429` / `503` | Local daily IP/global quota exceeded (`429`), or Redis unavailable in production fail-closed mode (`503`). |
 | `SESSION_BUSY` | `409` | Overlapping concurrent submission on the same interview session ID. |
+| `SESSION_INVALID_STATE` | `409` | Invalid session lifecycle transition (e.g., exporting `report.md` or sharing before completion, answering/finishing an already-completed session). |
 | `PAYLOAD_TOO_LARGE` | `413` | Request body exceeds `64 KB`. |
-| `NOT_FOUND` | `404` | Missing route, session, or expired async job ID. |
+| `NOT_FOUND` | `404` | Missing route, session, ownership mismatch, or expired async job ID. |
 | `EVIDENCE_VERIFICATION_FAILED` | `422` | LLM citation failed deterministic file/symbol/line verification. |
-| `INTERNAL_ERROR` | `500` / `409` | Unhandled server error or invalid session lifecycle transition. |
+| `INTERNAL_ERROR` | `500` | Unhandled server error. |
 
 ## 3. Rate Limiting
 
-All rate-limit counters use atomic Redis `INCR` + `EXPIRE` (86,400 s TTL) with SHA-256 hashed IP keys. In `production`, missing or failing Redis triggers **fail-closed** (`503 QUOTA_EXCEEDED`) to protect LLM and GitHub API budgets. In `development`/`test`, counters fall back to process memory.
+All rate-limit counters use atomic Redis Lua `INCR` + conditional `EXPIRE` (86,400 s TTL) with SHA-256 hashed IP keys (falling back to `INCR` + `EXPIRE` for simplified clients). In `production`, missing or failing Redis triggers **fail-closed** (`503 QUOTA_EXCEEDED`) to protect LLM and GitHub API budgets. In `development`/`test`, counters fall back to bounded process memory (max 10,000 entries).
 
 | Bucket | Endpoints | Default Per-IP / Day | Default Global / Day | Redis Key Pattern |
 |---|---|---:|---:|---|
 | Interview | `POST /api/interviews`, `POST /api/interviews/jobs` | `RATE_LIMIT_DAILY_IP` (default `5`) | `RATE_LIMIT_DAILY_GLOBAL` (default `200`) | `codegrill:quota:ip:{date}:{ipHash}`, `codegrill:quota:global:{date}` |
 | Analyze | `POST /api/repos/analyze` | `RATE_LIMIT_DAILY_IP * 4` (default `20`) | `RATE_LIMIT_DAILY_GLOBAL * 4` (default `800`) | `codegrill:quota:analyze:ip:{date}:{ipHash}`, `codegrill:quota:analyze:global:{date}` |
+| Session Action | `POST /api/interviews/:id/(intro|intro-stream|answer|answer-stream|finish)` and `POST /api/interviews/:id/turns/:turnIndex/(retry|challenge|challenge/review|hint)` | `RATE_LIMIT_DAILY_IP * 24` (default `120`) | `RATE_LIMIT_DAILY_GLOBAL * 24` (default `4,800`) | `codegrill:quota:action:ip:{date}:{ipHash}`, `codegrill:quota:action:global:{date}` |
+
+Question generation model tier is configurable via `LLM_QUESTION_TIER` (`auto` default: `'strong'` for `stress_test` rounds and `pressure` strictness, `'fast'` for standard turns and retries; or explicit `fast` / `strong`).
 
 ## 4. Endpoints
 

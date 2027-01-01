@@ -38,6 +38,7 @@ import {
   Target,
   TrendingUp,
 } from 'lucide-react';
+import { getClientHeaders } from '../lib/client-id';
 import {
   COMPANY_STYLE_LABELS,
   COMPANY_STYLE_LABELS_EN,
@@ -355,7 +356,7 @@ export function DiagnosticReportView({
         `${apiBaseUrl}/api/interviews/${encodeURIComponent(session.id)}/turns/${turnIndex}/retry`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
           body: JSON.stringify({ answer: draft }),
         },
       );

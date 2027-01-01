@@ -205,9 +205,62 @@ function extractJsonObject(raw: string): unknown {
   }
 }
 
+interface PendingTurnPatch {
+  challenge?: CodeChallenge;
+  progressiveHints?: TurnProgressiveHints;
+  tokensUsed: number;
+}
+
 @Injectable()
 export class InterviewService {
   private readonly activeSessionLocks = new Set<string>();
+  private readonly pendingTurnPatches = new Map<string, Map<number, PendingTurnPatch>>();
+
+  private queuePendingTurnPatch(
+    sessionId: string,
+    turnIndex: number,
+    patch: PendingTurnPatch,
+  ): void {
+    let byTurn = this.pendingTurnPatches.get(sessionId);
+    if (!byTurn) {
+      byTurn = new Map<number, PendingTurnPatch>();
+      this.pendingTurnPatches.set(sessionId, byTurn);
+    }
+    const existing = byTurn.get(turnIndex);
+    byTurn.set(turnIndex, {
+      ...(existing?.challenge ? { challenge: existing.challenge } : {}),
+      ...(patch.challenge ? { challenge: patch.challenge } : {}),
+      ...(existing?.progressiveHints ? { progressiveHints: existing.progressiveHints } : {}),
+      ...(patch.progressiveHints ? { progressiveHints: patch.progressiveHints } : {}),
+      tokensUsed: (existing?.tokensUsed ?? 0) + patch.tokensUsed,
+    });
+  }
+
+  private applyPendingTurnPatches(session: InterviewSessionState): boolean {
+    const byTurn = this.pendingTurnPatches.get(session.id);
+    if (!byTurn || byTurn.size === 0) return false;
+    this.pendingTurnPatches.delete(session.id);
+
+    let changed = false;
+    for (const [turnIndex, patch] of byTurn.entries()) {
+      const targetTurn = session.turns.find((t) => t.turnIndex === turnIndex);
+      if (targetTurn) {
+        if (patch.challenge) {
+          targetTurn.challenge = patch.challenge;
+          changed = true;
+        }
+        if (patch.progressiveHints) {
+          targetTurn.progressiveHints = patch.progressiveHints;
+          changed = true;
+        }
+      }
+      if (patch.tokensUsed > 0) {
+        session.tokenUsed += patch.tokensUsed;
+        changed = true;
+      }
+    }
+    return changed;
+  }
 
   constructor(
     private readonly repoAnalyzer: RepoAnalyzerService,
@@ -337,20 +390,43 @@ export class InterviewService {
     return { deleted: true };
   }
 
-  async getSession(id: string): Promise<InterviewSessionState> {
-    const session = await this.sessionStore.get(id);
-    if (!session) {
+  async getSessionUnchecked(id: string): Promise<InterviewSessionState> {
+    const entry = await this.sessionStore.getWithOwner(id);
+    if (!entry) {
       throw new RepoAnalyzerError(
-        ErrorCode.INVALID_REPO_URL,
+        ErrorCode.NOT_FOUND,
         '面试会话不存在或已过期，请重新创建。',
         404,
       );
     }
-    return session;
+    if (!this.activeSessionLocks.has(id) && this.applyPendingTurnPatches(entry.session)) {
+      entry.session.updatedAt = new Date().toISOString();
+      await this.sessionStore.update(entry.session).catch(() => undefined);
+    }
+    return entry.session;
+  }
+
+  async getSession(
+    id: string,
+    callerClientHash?: string | null,
+  ): Promise<InterviewSessionState> {
+    const entry = await this.sessionStore.getWithOwner(id);
+    if (!entry || (entry.clientIdHash !== null && callerClientHash !== entry.clientIdHash)) {
+      throw new RepoAnalyzerError(
+        ErrorCode.NOT_FOUND,
+        '面试会话不存在或已过期，请重新创建。',
+        404,
+      );
+    }
+    if (!this.activeSessionLocks.has(id) && this.applyPendingTurnPatches(entry.session)) {
+      entry.session.updatedAt = new Date().toISOString();
+      await this.sessionStore.update(entry.session).catch(() => undefined);
+    }
+    return entry.session;
   }
 
   async getSharedReport(id: string): Promise<SharedReportPayload> {
-    const session = await this.getSession(id);
+    const session = await this.getSessionUnchecked(id);
     if (session.isPrivateRepo || session.repoAnalysis.isPrivateRepo) {
       throw new RepoAnalyzerError(
         ErrorCode.INVALID_REPO_URL,
@@ -360,7 +436,7 @@ export class InterviewService {
     }
     if (session.status !== 'COMPLETED' || !session.report || !session.reportMarkdown) {
       throw new RepoAnalyzerError(
-        ErrorCode.INTERNAL_ERROR,
+        ErrorCode.SESSION_INVALID_STATE,
         '该模拟面试尚未完成，暂不支持公开分享。',
         409,
       );
@@ -391,8 +467,12 @@ export class InterviewService {
     };
   }
 
-  async submitIntroPitch(id: string, rawBody: unknown): Promise<InterviewSessionState> {
-    return this.submitIntroPitchWithProgress(id, rawBody);
+  async submitIntroPitch(
+    id: string,
+    rawBody: unknown,
+    callerClientHash?: string | null,
+  ): Promise<InterviewSessionState> {
+    return this.submitIntroPitchWithProgress(id, rawBody, undefined, undefined, callerClientHash);
   }
 
   async submitIntroPitchWithProgress(
@@ -400,6 +480,7 @@ export class InterviewService {
     rawBody: unknown,
     onEvent?: (evt: SseInterviewEvent) => void,
     signal?: AbortSignal,
+    callerClientHash?: string | null,
   ): Promise<InterviewSessionState> {
     const parsed = SubmitIntroPitchRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -417,17 +498,17 @@ export class InterviewService {
 
     this.activeSessionLocks.add(id);
     try {
-      const session = await this.getSession(id);
+      const session = await this.getSession(id, callerClientHash);
       if (session.status !== 'INTERVIEWING') {
         throw new RepoAnalyzerError(
-          ErrorCode.INTERNAL_ERROR,
+          ErrorCode.SESSION_INVALID_STATE,
           '该面试会话已结束，无法提交开场自述。',
           409,
         );
       }
       if (session.turns.some((t) => Boolean(t.userAnswer?.trim()))) {
         throw new RepoAnalyzerError(
-          ErrorCode.INTERNAL_ERROR,
+          ErrorCode.SESSION_INVALID_STATE,
           '面试已开始正式作答，无法修改开场自述。',
           409,
         );
@@ -509,11 +590,18 @@ export class InterviewService {
     }
   }
 
-  async submitAnswer(id: string, rawBody: unknown): Promise<InterviewSessionState> {
-    return this.submitAnswerWithProgress(id, rawBody);
+  async submitAnswer(
+    id: string,
+    rawBody: unknown,
+    callerClientHash?: string | null,
+  ): Promise<InterviewSessionState> {
+    return this.submitAnswerWithProgress(id, rawBody, undefined, undefined, callerClientHash);
   }
 
-  async finishSessionEarly(id: string): Promise<InterviewSessionState> {
+  async finishSessionEarly(
+    id: string,
+    callerClientHash?: string | null,
+  ): Promise<InterviewSessionState> {
     if (this.activeSessionLocks.has(id)) {
       throw new RepoAnalyzerError(
         ErrorCode.SESSION_BUSY,
@@ -524,10 +612,10 @@ export class InterviewService {
 
     this.activeSessionLocks.add(id);
     try {
-      const session = await this.getSession(id);
+      const session = await this.getSession(id, callerClientHash);
       if (session.status !== 'INTERVIEWING') {
         throw new RepoAnalyzerError(
-          ErrorCode.INTERNAL_ERROR,
+          ErrorCode.SESSION_INVALID_STATE,
           '该面试会话已结束，无法重复生成报告。',
           409,
         );
@@ -536,7 +624,7 @@ export class InterviewService {
       const answeredCount = session.turns.filter((t) => Boolean(t.userAnswer?.trim())).length;
       if (answeredCount < 1) {
         throw new RepoAnalyzerError(
-          ErrorCode.INTERNAL_ERROR,
+          ErrorCode.SESSION_INVALID_STATE,
           '请至少完成 1 轮回答后再提前交卷生成诊断报告。',
           409,
         );
@@ -547,6 +635,7 @@ export class InterviewService {
       session.reportMarkdown = formatReportMarkdown(session, report);
       session.status = 'COMPLETED';
       session.tokenUsed += tokensUsed;
+      this.applyPendingTurnPatches(session);
       session.updatedAt = new Date().toISOString();
       this.telemetry?.addTokens(tokensUsed);
       this.telemetry?.recordSessionCompleted();
@@ -561,6 +650,7 @@ export class InterviewService {
     id: string,
     turnIndex: number,
     rawBody: unknown,
+    callerClientHash?: string | null,
   ): Promise<RetryTurnPracticeResponse> {
     if (!Number.isInteger(turnIndex) || turnIndex < 1) {
       throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, '轮次编号不合法。', 400);
@@ -582,7 +672,7 @@ export class InterviewService {
 
     this.activeSessionLocks.add(id);
     try {
-      const session = await this.getSession(id);
+      const session = await this.getSession(id, callerClientHash);
       const targetTurn = session.turns.find((t) => t.turnIndex === turnIndex);
       if (!targetTurn) {
         throw new RepoAnalyzerError(
@@ -609,6 +699,7 @@ export class InterviewService {
       const existing = targetTurn.practiceAttempts ?? [];
       targetTurn.practiceAttempts = [...existing, attempt].slice(-5);
       session.tokenUsed += tokensUsed;
+      this.applyPendingTurnPatches(session);
       session.updatedAt = new Date().toISOString();
       this.telemetry?.addTokens(tokensUsed);
 
@@ -638,6 +729,7 @@ export class InterviewService {
     id: string,
     turnIndex: number,
     rawBody?: unknown,
+    callerClientHash?: string | null,
   ): Promise<CodeChallenge> {
     if (!Number.isInteger(turnIndex) || turnIndex < 1) {
       throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, '轮次编号不合法。', 400);
@@ -646,7 +738,7 @@ export class InterviewService {
     const parsed = GenerateChallengeRequestSchema.safeParse(rawBody ?? {});
     const preferBank = parsed.success ? parsed.data.preferBank : false;
 
-    const session = await this.getSession(id);
+    const session = await this.getSession(id, callerClientHash);
     const targetTurn = session.turns.find((t) => t.turnIndex === turnIndex);
     if (!targetTurn) {
       throw new RepoAnalyzerError(
@@ -793,8 +885,11 @@ export class InterviewService {
       session.updatedAt = new Date().toISOString();
       this.telemetry?.addTokens(tokensUsed);
       await this.sessionStore.update(session).catch(() => undefined);
-    } else if (tokensUsed > 0) {
-      this.telemetry?.addTokens(tokensUsed);
+    } else {
+      this.queuePendingTurnPatch(id, turnIndex, { challenge, tokensUsed });
+      if (tokensUsed > 0) {
+        this.telemetry?.addTokens(tokensUsed);
+      }
     }
 
     return challenge;
@@ -804,6 +899,7 @@ export class InterviewService {
     id: string,
     turnIndex: number,
     rawBody: unknown,
+    callerClientHash?: string | null,
   ): Promise<CodeChallengeReviewResult> {
     if (!Number.isInteger(turnIndex) || turnIndex < 1) {
       throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, '轮次编号不合法。', 400);
@@ -815,7 +911,7 @@ export class InterviewService {
       throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, message, 400);
     }
 
-    const session = await this.getSession(id);
+    const session = await this.getSession(id, callerClientHash);
     const targetTurn = session.turns.find((t) => t.turnIndex === turnIndex);
     if (!targetTurn) {
       throw new RepoAnalyzerError(
@@ -879,18 +975,24 @@ export class InterviewService {
         session.tokenUsed += tokensUsed;
         session.updatedAt = new Date().toISOString();
         await this.sessionStore.update(session).catch(() => undefined);
+      } else {
+        this.queuePendingTurnPatch(id, turnIndex, { tokensUsed });
       }
     }
 
     return result;
   }
 
-  async getTurnHints(id: string, turnIndex: number): Promise<TurnHintResponse> {
+  async getTurnHints(
+    id: string,
+    turnIndex: number,
+    callerClientHash?: string | null,
+  ): Promise<TurnHintResponse> {
     if (!Number.isInteger(turnIndex) || turnIndex < 1) {
       throw new RepoAnalyzerError(ErrorCode.INVALID_REPO_URL, '轮次编号不合法。', 400);
     }
 
-    const session = await this.getSession(id);
+    const session = await this.getSession(id, callerClientHash);
     const targetTurn = session.turns.find((t) => t.turnIndex === turnIndex);
     if (!targetTurn) {
       throw new RepoAnalyzerError(
@@ -934,8 +1036,11 @@ export class InterviewService {
       session.updatedAt = new Date().toISOString();
       this.telemetry?.addTokens(tokensUsed);
       await this.sessionStore.update(session).catch(() => undefined);
-    } else if (tokensUsed > 0) {
-      this.telemetry?.addTokens(tokensUsed);
+    } else {
+      this.queuePendingTurnPatch(id, turnIndex, { progressiveHints: hints, tokensUsed });
+      if (tokensUsed > 0) {
+        this.telemetry?.addTokens(tokensUsed);
+      }
     }
 
     return {
@@ -950,6 +1055,7 @@ export class InterviewService {
     rawBody: unknown,
     onEvent?: (evt: SseInterviewEvent) => void,
     signal?: AbortSignal,
+    callerClientHash?: string | null,
   ): Promise<InterviewSessionState> {
     if (this.activeSessionLocks.has(id)) {
       throw new RepoAnalyzerError(
@@ -961,7 +1067,7 @@ export class InterviewService {
 
     this.activeSessionLocks.add(id);
     try {
-      return await this.processAnswerSubmission(id, rawBody, onEvent, signal);
+      return await this.processAnswerSubmission(id, rawBody, onEvent, signal, callerClientHash);
     } finally {
       this.activeSessionLocks.delete(id);
     }
@@ -972,11 +1078,12 @@ export class InterviewService {
     rawBody: unknown,
     onEvent?: (evt: SseInterviewEvent) => void,
     signal?: AbortSignal,
+    callerClientHash?: string | null,
   ): Promise<InterviewSessionState> {
-    const session = await this.getSession(id);
+    const session = await this.getSession(id, callerClientHash);
     if (session.status !== 'INTERVIEWING') {
       throw new RepoAnalyzerError(
-        ErrorCode.INTERNAL_ERROR,
+        ErrorCode.SESSION_INVALID_STATE,
         '该面试会话已结束，无法继续提交回答。',
         409,
       );
@@ -991,7 +1098,7 @@ export class InterviewService {
     const activeTurn = session.turns[session.turns.length - 1];
     if (!activeTurn) {
       throw new RepoAnalyzerError(
-        ErrorCode.INTERNAL_ERROR,
+        ErrorCode.SESSION_INVALID_STATE,
         '请先完成或跳过第 0 轮项目开场自述，再开始作答。',
         409,
       );
@@ -1144,6 +1251,7 @@ export class InterviewService {
       this.telemetry?.recordSessionCompleted();
     }
 
+    this.applyPendingTurnPatches(session);
     session.updatedAt = new Date().toISOString();
     return this.sessionStore.update(session);
   }

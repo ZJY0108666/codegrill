@@ -15,6 +15,7 @@ export interface AtomicCounterClient {
   connect?(): Promise<void>;
   incr(key: string): Promise<number>;
   expire(key: string, seconds: number): Promise<number>;
+  eval?(script: string, numKeys: number, ...args: (string | number)[]): Promise<unknown>;
   quit(): Promise<string | void>;
 }
 
@@ -26,6 +27,9 @@ export interface RateLimitOptions {
 }
 
 const DAILY_TTL_SECONDS = 86_400;
+const MAX_MEMORY_COUNTERS = 10_000;
+const INCR_WITH_EXPIRE_LUA =
+  "local v = redis.call('INCR', KEYS[1]); if v == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) end; return v";
 
 function getUtcDateKey(): string {
   return new Date().toISOString().slice(0, 10);
@@ -84,6 +88,18 @@ export class RateLimitService implements OnModuleDestroy {
     const now = Date.now();
     const existing = this.memoryCounters.get(key);
     if (!existing || now > existing.expiresAt) {
+      if (!existing && this.memoryCounters.size >= MAX_MEMORY_COUNTERS) {
+        for (const [entryKey, entryVal] of this.memoryCounters.entries()) {
+          if (now > entryVal.expiresAt) {
+            this.memoryCounters.delete(entryKey);
+          }
+        }
+        while (this.memoryCounters.size >= MAX_MEMORY_COUNTERS) {
+          const oldestKey = this.memoryCounters.keys().next().value;
+          if (!oldestKey) break;
+          this.memoryCounters.delete(oldestKey);
+        }
+      }
       this.memoryCounters.set(key, {
         count: 1,
         expiresAt: now + DAILY_TTL_SECONDS * 1000,
@@ -101,6 +117,10 @@ export class RateLimitService implements OnModuleDestroy {
     if (!this.redisConnected && this.redis.connect) {
       await this.redis.connect();
       this.redisConnected = true;
+    }
+    if (typeof this.redis.eval === 'function') {
+      const value = await this.redis.eval(INCR_WITH_EXPIRE_LUA, 1, key, DAILY_TTL_SECONDS);
+      return Number(value);
     }
     const count = await this.redis.incr(key);
     if (count === 1) {
@@ -195,6 +215,18 @@ export class RateLimitService implements OnModuleDestroy {
       ipLimit: this.dailyIpLimit * 4,
       globalLimit: this.dailyGlobalLimit * 4,
       label: '仓库解析',
+    });
+  }
+
+  async consumeSessionActionQuota(clientIp: string): Promise<RateLimitDecision> {
+    const dateKey = getUtcDateKey();
+    const ipHash = hashClientIp(clientIp);
+    return this.consumeQuotaBucket({
+      ipKey: `codegrill:quota:action:ip:${dateKey}:${ipHash}`,
+      globalKey: `codegrill:quota:action:global:${dateKey}`,
+      ipLimit: this.dailyIpLimit * 24,
+      globalLimit: this.dailyGlobalLimit * 24,
+      label: '面试交互',
     });
   }
 

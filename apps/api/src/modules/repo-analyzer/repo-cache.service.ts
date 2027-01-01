@@ -7,6 +7,8 @@ interface MemoryCacheEntry {
   expiresAt: number;
 }
 
+const MAX_MEMORY_ENTRIES = 100;
+
 @Injectable()
 export class RepoCacheService implements OnModuleDestroy {
   private readonly memory = new Map<string, MemoryCacheEntry>();
@@ -77,9 +79,22 @@ export class RepoCacheService implements OnModuleDestroy {
       }
     }
 
+    const now = Date.now();
+    if (!this.memory.has(key) && this.memory.size >= MAX_MEMORY_ENTRIES) {
+      for (const [entryKey, entryVal] of this.memory.entries()) {
+        if (now > entryVal.expiresAt) {
+          this.memory.delete(entryKey);
+        }
+      }
+      while (this.memory.size >= MAX_MEMORY_ENTRIES) {
+        const oldestKey = this.memory.keys().next().value;
+        if (!oldestKey) break;
+        this.memory.delete(oldestKey);
+      }
+    }
     this.memory.set(key, {
       value: serialized,
-      expiresAt: Date.now() + ttlSeconds * 1000,
+      expiresAt: now + ttlSeconds * 1000,
     });
   }
 

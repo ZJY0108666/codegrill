@@ -150,7 +150,10 @@ async function main() {
       const tStart = Date.now();
       const ansRes = await fetch(`${BASE_URL}/api/interviews/${session.id}/answer-stream`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-codegrill-client-id': CLIENT_ID,
+        },
         body: JSON.stringify({ answer: CANDIDATE_ANSWERS[i] }),
       });
       assert.equal(ansRes.status, 200, `Turn ${i + 1} SSE HTTP status`);
@@ -193,7 +196,9 @@ async function main() {
     assert.ok(report.starRewrites.length >= 2);
     assert.ok(session.reportMarkdown && session.reportMarkdown.includes('CodeGrill'));
 
-    const mdRes = await fetch(`${BASE_URL}/api/interviews/${session.id}/report.md`);
+    const mdRes = await fetch(`${BASE_URL}/api/interviews/${session.id}/report.md`, {
+      headers: { 'x-codegrill-client-id': CLIENT_ID },
+    });
     assert.equal(mdRes.status, 200);
     const mdText = await mdRes.text();
     assert.ok(mdText.includes(report.summary));

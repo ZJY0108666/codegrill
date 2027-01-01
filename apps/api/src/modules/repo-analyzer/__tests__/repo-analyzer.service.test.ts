@@ -279,4 +279,13 @@ describe('RepoAnalyzerService', () => {
     expect(result.indexedFiles.length).toBeGreaterThan(0);
     expect(result.repoMap).toContain('vercel/swr');
   });
+
+  it('evicts oldest entries from RepoCacheService memory map past 100 entries', async () => {
+    const cache = new RepoCacheService();
+    for (let i = 0; i < 105; i += 1) {
+      await cache.set(`key-${i}`, { i }, 300);
+    }
+    expect(await cache.get('key-0')).toBeNull();
+    expect(await cache.get<{ i: number }>('key-104')).toEqual({ i: 104 });
+  });
 });

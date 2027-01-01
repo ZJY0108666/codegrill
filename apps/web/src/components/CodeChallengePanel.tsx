@@ -24,6 +24,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
+import { getClientHeaders } from '../lib/client-id';
 import { resolveEditorLanguage } from '../lib/code-editor-lang';
 import {
   formatSandboxValue,
@@ -178,7 +179,7 @@ export function CodeChallengePanel({
         `${apiBaseUrl}/api/interviews/${encodeURIComponent(sessionId)}/turns/${turn.turnIndex}/challenge`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
           body: JSON.stringify({ preferBank }),
         },
       );
@@ -236,7 +237,7 @@ export function CodeChallengePanel({
         `${apiBaseUrl}/api/interviews/${encodeURIComponent(sessionId)}/turns/${turn.turnIndex}/challenge/review`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
           body: JSON.stringify({ code }),
         },
       );

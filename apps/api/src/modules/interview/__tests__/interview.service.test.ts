@@ -1120,16 +1120,20 @@ describe('InterviewService', () => {
     expect(summaries[0]?.seniority).toBe('senior');
     expect(summaries[0]?.interviewMode).toBe('realistic');
 
-    const hints = await service.getTurnHints(session.id, 1);
+    const hints = await service.getTurnHints(session.id, 1, 'hash-faang-en');
     expect(cjkRegex.test(hints.hints.level1)).toBe(false);
     expect(cjkRegex.test(hints.hints.level2)).toBe(false);
     expect(cjkRegex.test(hints.hints.level3)).toBe(false);
 
     for (let i = 1; i <= 4; i += 1) {
-      session = await service.submitAnswer(session.id, {
-        answer:
-          'First I clarify the latency SLO and invariants, then I handle timeout retry backoff, locking trade-offs, and deterministic unit tests.',
-      });
+      session = await service.submitAnswer(
+        session.id,
+        {
+          answer:
+            'First I clarify the latency SLO and invariants, then I handle timeout retry backoff, locking trade-offs, and deterministic unit tests.',
+        },
+        'hash-faang-en',
+      );
     }
 
     expect(session.status).toBe('COMPLETED');
@@ -1417,5 +1421,70 @@ describe('InterviewService', () => {
     expect(shared.companyStyle).toBe('bytedance');
     expect(shared.seniority).toBe('senior');
     expect(shared.turns[1]?.durationSec).toBe(195);
+  });
+
+  it('enforces session ownership, returns SESSION_INVALID_STATE on 409 transitions, and merges pending turn patches', async () => {
+    const analyzer = createAnalyzerMock();
+    const llm = new LlmClientService();
+    const store = new SessionStoreService();
+    const service = new InterviewService(analyzer, llm, store);
+
+    const ownerHash = 'owner-hash-1111111111111111111111';
+    const otherHash = 'other-hash-2222222222222222222222';
+    const session = await service.createSession(
+      {
+        repoUrl: 'https://github.com/vercel/swr',
+        jdText: '负责前端缓存架构设计与性能优化，深入理解 React Hooks 与 TypeScript。',
+        targetRole: 'frontend',
+        maxTurns: 4,
+      },
+      ownerHash,
+    );
+
+    // Ownership isolation: missing or mismatched hash returns 404 NOT_FOUND
+    await expect(service.getSession(session.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      httpStatus: 404,
+    });
+    await expect(service.getSession(session.id, otherHash)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      httpStatus: 404,
+    });
+    expect((await service.getSession(session.id, ownerHash)).id).toBe(session.id);
+
+    // Incomplete share returns 409 SESSION_INVALID_STATE
+    await expect(service.getSharedReport(session.id)).rejects.toMatchObject({
+      code: 'SESSION_INVALID_STATE',
+      httpStatus: 409,
+    });
+
+    // Pending turn patches generated while session is locked merge cleanly on update
+    const locks = (service as unknown as { activeSessionLocks: Set<string> }).activeSessionLocks;
+    locks.add(session.id);
+    const challenge = await service.generateTurnChallenge(session.id, 1, { preferBank: true }, ownerHash);
+    const hints = await service.getTurnHints(session.id, 1, ownerHash);
+    locks.delete(session.id);
+
+    const updated = await service.submitAnswer(
+      session.id,
+      { answer: '通过请求 key 去重与 AbortController 取消过期请求。' },
+      ownerHash,
+    );
+    expect(updated.turns[0]?.challenge?.title).toBe(challenge.title);
+    expect(updated.turns[0]?.progressiveHints?.level1).toBe(hints.hints.level1);
+
+    // Finish early & verify public shared report works without owner hash
+    const completed = await service.finishSessionEarly(session.id, ownerHash);
+    expect(completed.status).toBe('COMPLETED');
+    const shared = await service.getSharedReport(session.id);
+    expect(shared.id).toBe(session.id);
+
+    // Answering a completed session throws 409 SESSION_INVALID_STATE
+    await expect(
+      service.submitAnswer(session.id, { answer: '完成后不能再答。' }, ownerHash),
+    ).rejects.toMatchObject({
+      code: 'SESSION_INVALID_STATE',
+      httpStatus: 409,
+    });
   });
 });

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient, type Prisma } from '@prisma/client';
 import type { InterviewSessionState, InterviewSessionSummary } from '@codegrill/shared';
 import { validateEnv } from '../../config/env';
@@ -32,7 +32,21 @@ const SESSION_TTL_MS = 86_400_000 * 7; // 7 days in memory fallback
 const MAX_SESSIONS = 200;
 const DEFAULT_FAILURE_THRESHOLD = 3;
 const DEFAULT_COOLDOWN_MS = 30_000;
+const MAX_COOLDOWN_MS = 300_000;
+const STARTUP_PROBE_TIMEOUT_MS = 2_500;
 const NON_TRANSIENT_BUSINESS_CODES = new Set(['P2025', 'P2002', 'P2003', 'P2023']);
+
+function withShortConnectTimeout(dbUrl: string): string {
+  try {
+    const parsed = new URL(dbUrl);
+    if (!parsed.searchParams.has('connect_timeout')) {
+      parsed.searchParams.set('connect_timeout', '2');
+    }
+    return parsed.toString();
+  } catch {
+    return dbUrl;
+  }
+}
 
 function defaultJsonLogger(level: LogLevel, payload: Record<string, unknown>): void {
   const line = JSON.stringify({
@@ -50,13 +64,25 @@ function defaultJsonLogger(level: LogLevel, payload: Record<string, unknown>): v
   }
 }
 
-function extractPrismaErrorInfo(error: unknown): { code?: string; message: string } {
+export function extractPrismaErrorInfo(error: unknown): { code?: string; message: string } {
   const code =
     typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
       ? error.code
       : undefined;
   const rawMessage = error instanceof Error ? error.message : String(error);
-  const sanitized = rawMessage
+  const meaningfulLines = rawMessage
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !/^at\s+/.test(line) &&
+        !/^\d+\s*\|/.test(line) &&
+        !/^→/.test(line) &&
+        !/^Invalid `prisma\./i.test(line),
+    );
+  const chosen = meaningfulLines[meaningfulLines.length - 1] ?? rawMessage;
+  const sanitized = chosen
     .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://[REDACTED]')
     .replace(/\s+/g, ' ')
     .trim()
@@ -96,11 +122,12 @@ function toSummary(session: InterviewSessionState): InterviewSessionSummary {
 }
 
 @Injectable()
-export class SessionStoreService implements OnModuleDestroy {
+export class SessionStoreService implements OnModuleInit, OnModuleDestroy {
   private readonly store = new Map<string, StoredEntry>();
   private readonly prisma: PrismaClient | null = null;
   private consecutiveFailures = 0;
   private circuitOpenUntil = 0;
+  private circuitOpenCount = 0;
   private failureThreshold = DEFAULT_FAILURE_THRESHOLD;
   private cooldownMs = DEFAULT_COOLDOWN_MS;
   private now: () => number = () => Date.now();
@@ -110,8 +137,53 @@ export class SessionStoreService implements OnModuleDestroy {
     const env = validateEnv(process.env);
     if (env.DATABASE_URL && env.NODE_ENV !== 'test') {
       this.prisma = new PrismaClient({
+        datasources: {
+          db: {
+            url: withShortConnectTimeout(env.DATABASE_URL),
+          },
+        },
         log: [],
       });
+    }
+  }
+
+  onModuleInit(): void {
+    if (this.prisma && typeof this.prisma.$queryRawUnsafe === 'function') {
+      void this.probeStartupConnection();
+    }
+  }
+
+  private async probeStartupConnection(): Promise<void> {
+    if (!this.prisma) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`PostgreSQL startup probe timed out after ${STARTUP_PROBE_TIMEOUT_MS}ms`)),
+          STARTUP_PROBE_TIMEOUT_MS,
+        );
+        timer.unref?.();
+      });
+      await Promise.race([this.prisma.$queryRawUnsafe('SELECT 1'), timeoutPromise]);
+      this.recordPrismaSuccess('startup_probe');
+    } catch (error) {
+      const { code, message } = extractPrismaErrorInfo(error);
+      this.consecutiveFailures = this.failureThreshold;
+      const effectiveCooldown = Math.min(
+        MAX_COOLDOWN_MS,
+        this.cooldownMs * 2 ** this.circuitOpenCount,
+      );
+      this.circuitOpenUntil = this.now() + effectiveCooldown;
+      this.circuitOpenCount += 1;
+      this.logger('warn', {
+        event: 'prisma_startup_probe_failed',
+        ...(code ? { code } : {}),
+        message,
+        cooldownMs: effectiveCooldown,
+        retryAt: new Date(this.circuitOpenUntil).toISOString(),
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -121,6 +193,7 @@ export class SessionStoreService implements OnModuleDestroy {
     instance.prisma = options.prisma ?? null;
     instance.consecutiveFailures = 0;
     instance.circuitOpenUntil = 0;
+    instance.circuitOpenCount = 0;
     instance.failureThreshold = options.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD;
     instance.cooldownMs = options.cooldownMs ?? DEFAULT_COOLDOWN_MS;
     instance.now = options.now ?? (() => Date.now());
@@ -143,6 +216,7 @@ export class SessionStoreService implements OnModuleDestroy {
     }
     this.consecutiveFailures = 0;
     this.circuitOpenUntil = 0;
+    this.circuitOpenCount = 0;
   }
 
   private handlePrismaError(operation: string, error: unknown): void {
@@ -159,14 +233,19 @@ export class SessionStoreService implements OnModuleDestroy {
 
     this.consecutiveFailures += 1;
     if (this.consecutiveFailures >= this.failureThreshold) {
-      this.circuitOpenUntil = this.now() + this.cooldownMs;
+      const effectiveCooldown = Math.min(
+        MAX_COOLDOWN_MS,
+        this.cooldownMs * 2 ** this.circuitOpenCount,
+      );
+      this.circuitOpenUntil = this.now() + effectiveCooldown;
+      this.circuitOpenCount += 1;
       this.logger('error', {
         event: 'prisma_circuit_open',
         operation,
         ...(code ? { code } : {}),
         message,
         consecutiveFailures: this.consecutiveFailures,
-        cooldownMs: this.cooldownMs,
+        cooldownMs: effectiveCooldown,
         retryAt: new Date(this.circuitOpenUntil).toISOString(),
       });
     } else {
@@ -267,13 +346,15 @@ export class SessionStoreService implements OnModuleDestroy {
     return session;
   }
 
-  async get(id: string): Promise<InterviewSessionState | null> {
+  async getWithOwner(
+    id: string,
+  ): Promise<{ session: InterviewSessionState; clientIdHash: string | null } | null> {
     const entry = this.store.get(id);
     if (entry) {
       if (this.now() > entry.expiresAt) {
         this.store.delete(id);
       } else {
-        return entry.session;
+        return { session: entry.session, clientIdHash: entry.clientIdHash };
       }
     }
 
@@ -288,7 +369,7 @@ export class SessionStoreService implements OnModuleDestroy {
             clientIdHash: row.clientIdHash,
             expiresAt: this.now() + SESSION_TTL_MS,
           });
-          return restored;
+          return { session: restored, clientIdHash: row.clientIdHash };
         }
       } catch (error) {
         this.handlePrismaError('get', error);
@@ -296,6 +377,11 @@ export class SessionStoreService implements OnModuleDestroy {
     }
 
     return null;
+  }
+
+  async get(id: string): Promise<InterviewSessionState | null> {
+    const entry = await this.getWithOwner(id);
+    return entry ? entry.session : null;
   }
 
   async update(session: InterviewSessionState): Promise<InterviewSessionState> {
